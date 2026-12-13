@@ -9,7 +9,6 @@ The original discovery and host observations below describe the 2026-10-03 basel
 they are historical evidence, not a current quota/process snapshot or a complete contract
 for every recovery path. For the current audit (`codex 0.169.0`) and verified fixes,
 see [mycodex-audit-report.md](mycodex-audit-report.md).
-see [mycodex-audit-report.md](mycodex-audit-report.md).
 
 Inspected versions: Codex CLI 0.160.0 (official standalone package, source tag
 `rust-v0.160.0`) and prodex 0.435.1 (the installed binary's SHA-256 matched the release

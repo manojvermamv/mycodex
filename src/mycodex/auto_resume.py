@@ -28,7 +28,8 @@ _QUOTA_ERROR_CODES = frozenset({
     "usage_limit_reached", "usage_limit_exceeded", "rate_limit_exceeded",
     "usageLimitExceeded", "rateLimitExceeded",
 })
-_MODEL_NOT_FOUND_CODES = ("model_not_found", "modelNotFound")
+_MODEL_NOT_FOUND_CODES = ("model_not_found", "modelNotFound", "model_not_in_accessible_catalog",
+                           "modelNotInAccessibleCatalog")
 _TICK_INTERVAL = 30.0
 _last_tick_at = 0.0
 _tick_offset = 0
@@ -99,7 +100,13 @@ def _read_rollout_tail(path: Path, max_bytes: int = 262144) -> list[dict[str, An
 def _capable_profiles(cfg: dict[str, Any]) -> list[profiles.Profile]:
     disabled = set(cfg["rotation"]["disabled"])
     all_p = [p for p in profiles.all(cfg) if p.logged_in and p.name not in disabled]
-    paid = [p for p in all_p if (profiles.identity(p.home).get("plan") or "").lower() != "free"]
+    paid = []
+    for p in all_p:
+        snap = quota.cached(p.name) or quota.stored(p.name)
+        id_plan = profiles.identity(p.home).get("plan")
+        plan = (snap.plan if snap and snap.plan else None) or id_plan
+        if plan and str(plan).lower() not in ("free", "unknown"):
+            paid.append(p)
     return paid or all_p
 
 
@@ -556,6 +563,9 @@ def execute_due(cfg: dict[str, Any] | None = None, *, now: float | None = None,
                 try:
                     thread = appserver.read_thread_with_turns(server, tid, sort_direction="desc",
                                                               limit=1, items_view="summary")
+                except appserver.AppServerClosedError:
+                    handled.discard(tid)
+                    raise
                 except appserver.AppServerError as exc:
                     outcomes.append({"thread_id": tid, "action": "error", "error": str(exc)})
                     continue
@@ -568,6 +578,9 @@ def execute_due(cfg: dict[str, Any] | None = None, *, now: float | None = None,
                     continue
                 try:
                     new_turn_id = remote_cmd.dispatch_turn(server, tid, message)
+                except appserver.AppServerClosedError:
+                    handled.discard(tid)
+                    raise
                 except appserver.AppServerError as exc:
                     outcomes.append({"thread_id": tid, "action": "error", "error": str(exc)})
                     continue

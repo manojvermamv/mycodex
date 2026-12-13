@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import concurrent.futures as futures
 import functools
+import http.client
 import json
 import os
 import platform
@@ -184,8 +185,9 @@ def _get(creds: auth.Credentials, timeout: float) -> tuple[int, bytes]:
         return exc.code, exc.read(1 << 16)
 
 
-def fetch(profile: Profile, timeout: float = 20) -> Quota:
+def fetch(profile: Profile, timeout: float = 20, save: bool = True) -> Quota:
     name = profile.name
+    remember = _remember if save else (lambda q: q)
     try:
         creds = auth.credentials(profile.home)
         status, body = _get(creds, timeout)
@@ -193,20 +195,20 @@ def fetch(profile: Profile, timeout: float = 20) -> Quota:
             creds = auth.refresh(profile.home, stale=creds.access_token)
             status, body = _get(creds, timeout)
     except auth.AuthError as exc:
-        return _remember(Quota(name, False, "auth invalid" if exc.permanent else "unknown", error=str(exc)))
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        return _remember(Quota(name, False, "unknown", error="Could not check usage. Check your connection and try again."))
+        return remember(Quota(name, False, "auth invalid" if exc.permanent else "unknown", error=str(exc)))
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+        return remember(Quota(name, False, "unknown", error="Could not check usage. Check your connection and try again."))
     if status == 200:
         try:
-            return _remember(parse(name, json.loads(body)))
+            return remember(parse(name, json.loads(body)))
         except (TypeError, ValueError, RecursionError) as exc:
             detail = str(exc) if isinstance(exc, check.InvalidData) else "the response was not valid JSON"
-            return _remember(Quota(name, False, "unknown", error=f"Could not read usage: {detail}. Try again later."))
+            return remember(Quota(name, False, "unknown", error=f"Could not read usage: {detail}. Try again later."))
     if status == 401:
-        return _remember(Quota(name, False, "auth invalid", error="the backend rejected a fresh token (HTTP 401)"))
+        return remember(Quota(name, False, "auth invalid", error="the backend rejected a fresh token (HTTP 401)"))
     if status in (402, 403):
-        return _remember(Quota(name, False, "unavailable", error=f"Usage is unavailable for this account (HTTP {status})."))
-    return _remember(Quota(name, False, "unknown", error=f"Could not check usage (HTTP {status}). Try again later."))
+        return remember(Quota(name, False, "unavailable", error=f"Usage is unavailable for this account (HTTP {status})."))
+    return remember(Quota(name, False, "unknown", error=f"Could not check usage (HTTP {status}). Try again later."))
 
 
 def _remember(q: Quota) -> Quota:

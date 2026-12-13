@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import appserver, codex, config, fmt, model_cache, paths, procs, profiles, proxy, quota, remote, resolve, state, ui
+from . import (MIN_GPT63_ASTRA_VERSION, __version__, appserver, codex, config, fmt, launch, model_cache, paths,
+               procs, profiles, proxy, quota, remote, resolve, state, ui)
 
 def _active() -> bool:
     return remote.service_info().get("ActiveState") in remote.ACTIVE_STATES
@@ -24,6 +25,15 @@ def _validate_policy(value: str | None, valid: tuple[str, ...], flag: str, allow
     if value not in valid:
         choices = ", ".join((*valid, "default") if allow_default else valid)
         raise SystemExit(f"Error: unknown {flag} '{value}' (choose: {choices})")
+    return value
+
+
+def _validate_client_version(value: str | None) -> str | None:
+    if value is None or value == "default":
+        return value
+    parts = value.split(".")
+    if len(parts) != 3 or not all(part.isascii() and part.isdigit() for part in parts):
+        raise SystemExit(f"Error: invalid --client-version '{value}' (use X.Y.Z or default)")
     return value
 
 
@@ -62,7 +72,8 @@ def restart_if_active(wait: bool = True, reason: str = "project change", quiet: 
 # ----------------------------------------------------------------------------- start
 def start(profile: str | None = None, mode: str | None = None, cwd: str | None = None,
           failover: bool | None = None, force: bool = False, wait: bool = True,
-          restart: bool = False, sandbox: str | None = None, approval: str | None = None) -> int:
+          restart: bool = False, sandbox: str | None = None, approval: str | None = None,
+          client_version: str | None = None) -> int:
     cfg = config.load()
     names = profiles.names(cfg)
     if not names:
@@ -76,8 +87,16 @@ def start(profile: str | None = None, mode: str | None = None, cwd: str | None =
         return 2
     sandbox_arg = _validate_policy(sandbox, config.SANDBOX_MODES, "--sandbox", allow_default=True)
     approval_arg = _validate_policy(approval, config.APPROVAL_POLICIES, "--approval", allow_default=True)
+    cv_arg = _validate_client_version(client_version)
     effective_sandbox = (None if sandbox_arg == "default" else sandbox_arg) if sandbox_arg is not None else cfg["remote"].get("sandbox")
     effective_approval = (None if approval_arg == "default" else approval_arg) if approval_arg is not None else cfg["remote"].get("approval")
+    effective_cv = (None if cv_arg == "default" else cv_arg) if cv_arg is not None else cfg["remote"].get("client_version_override")
+    if mode == "pinned" and effective_cv:
+        if cv_arg is not None and cv_arg != "default":
+            ui.error("--client-version requires rotating mode (pinned mode has no proxy)")
+            return 2
+        effective_cv = None
+        ui.warn("clearing saved client_version_override because pinned mode has no proxy")
     workdir = str(Path(cwd or cfg["remote"].get("cwd") or paths.HOME).expanduser().resolve())
     if not Path(workdir).is_dir():
         ui.error(f"working directory {workdir} does not exist")
@@ -120,15 +139,31 @@ def start(profile: str | None = None, mode: str | None = None, cwd: str | None =
                      ["stop it, or rerun with --force to terminate it"])
             return 1
         os.kill(stray.pid, signal.SIGTERM)
+        launch.wait_for_exit(stray.pid, 5)
 
+    installed_codex = codex.installed_version()
+    effective_proxy_cv = remote.effective_client_version_override(
+        {"remote": {"mode": mode, "client_version_override": effective_cv}},
+        installed_ver=installed_codex,
+    )
     previous = remote.read_serve_state()
-    changed = (previous.get("profile"), previous.get("mode"), previous.get("sandbox"), previous.get("approval")) \
-        != (chosen, mode, effective_sandbox, effective_approval) \
+    version_changed = bool(
+        previous and (
+            (installed_codex and previous.get("codex_version") != installed_codex)
+            or (previous.get("mycodex_version") and previous.get("mycodex_version") != __version__)
+        )
+    )
+    changed = (previous.get("profile"), previous.get("mode"), previous.get("sandbox"),
+               previous.get("approval"), previous.get("client_version_override")) \
+        != (chosen, mode, effective_sandbox, effective_approval, effective_proxy_cv) \
+        or version_changed \
         or cfg["remote"].get("cwd") != workdir or cfg["remote"].get("failover") != failover \
-        or cfg["remote"].get("sandbox") != effective_sandbox or cfg["remote"].get("approval") != effective_approval
+        or cfg["remote"].get("sandbox") != effective_sandbox or cfg["remote"].get("approval") != effective_approval \
+        or cfg["remote"].get("client_version_override") != effective_cv
     with config.editing() as data:
         data["remote"].update({"profile": chosen, "mode": mode, "cwd": workdir, "failover": failover,
-                               "sandbox": effective_sandbox, "approval": effective_approval})
+                               "sandbox": effective_sandbox, "approval": effective_approval,
+                               "client_version_override": effective_cv})
     reloaded = remote.install_unit(workdir)
     remote._systemctl("enable", paths.REMOTE_UNIT)
     running = _active()
@@ -203,7 +238,8 @@ def share_models(source_name: str | None) -> int:
         ui.error("the selected phone or source account no longer exists")
         return 1
     try:
-        copied = model_cache.sync(source, target, refresh=True)
+        copied = model_cache.sync(source, target, refresh=True,
+                                  client_version=remote.effective_client_version_override(cfg))
     except model_cache.ModelCacheError as exc:
         ui.error(str(exc))
         return 1
@@ -290,7 +326,33 @@ def status(as_json: bool = False) -> int:
         fields.append(("Rotation pool", ", ".join(ready) or "no ready account — turns fail until a reset"))
     sb = codex.sandbox_status()
     sb_detail = f"sandbox={cfg.get('sandbox') or 'default'}, approval={cfg.get('approval') or 'default'}; {sb['summary']}"
+    relay_profile = profiles.get(cfg.get("profile"), config.load()) if cfg.get("profile") else None
+    cache_info = codex.model_cache_summary(relay_profile.home) if relay_profile else {}
+    installed_ver = codex.installed_version()
+    effective_cv = remote.effective_client_version_override({"remote": cfg}, installed_ver=installed_ver)
+    raw_cv = cfg.get("client_version_override")
+    if effective_cv:
+        ver_note = f"override {effective_cv}"
+    elif raw_cv and installed_ver:
+        ver_note = f"{installed_ver} (saved override {raw_cv} ignored)"
+    else:
+        ver_note = cache_info.get("client_version") or installed_ver or "unknown"
+    if cache_info.get("count"):
+        visible = cache_info.get("visible_slugs") or []
+        has_63 = "gpt-6.3-astra" in visible
+        has_newer = any(m.startswith(("gpt-6.3", "gpt-6.4", "gpt-7")) for m in visible)
+        tag = ("gpt-6.3-astra listed" if has_63
+               else (f"top={visible[0]}" if has_newer else "gpt-6.3-astra absent"))
+        models_detail = f"{cache_info['count']} cached ({tag}; request_ver={ver_note})"
+    else:
+        models_detail = f"no relay cache yet (request_ver={ver_note})"
+    serve_state = data["serve_state"]
+    running_codex = serve_state.get("codex_version")
+    if service_state in remote.ACTIVE_STATES and serve_state and installed_ver and running_codex != installed_ver:
+        running_label = running_codex or "pre-v0.4.9"
+        models_detail += f"; running codex {running_label} != installed {installed_ver} (`mycodex remote restart`)"
     fields += [
+        ("Model catalogue", models_detail),
         ("Working dir", cfg.get("cwd") or str(paths.HOME)),
         ("Sandbox / approval", sb_detail),
         ("Switch phone account if unhealthy", "on" if cfg.get("failover") else "off"),
@@ -571,6 +633,7 @@ def remote_doctor(as_json: bool = False) -> int:
     service_server = next((s for s in data["servers"] if s["kind"] == "service"), None)
     socket_path = (service_server or {}).get("socket")
     proj_rows: list[dict[str, Any]] = []
+    live_models: list[dict[str, Any]] | None = None
     if not service_server or not socket_path:
         report.add("remote link", doctor.FAIL if service_state in remote.ACTIVE_STATES else doctor.WARN,
                    "no running remote-control server socket found (mycodex remote start)")
@@ -621,8 +684,59 @@ def remote_doctor(as_json: bool = False) -> int:
                            f"{len(mobile_threads)} visible thread(s), {len(loaded)} loaded in memory"
                            + (f"; {len(no_project)} in project folders lack projectId (`mycodex threads link`)"
                               if no_project else ""))
+                try:
+                    live_models = projects.pages(server, "model/list", {"includeHidden": True})
+                except appserver.AppServerError:
+                    live_models = None
         except appserver.AppServerError as exc:
             report.add("app-server probe", doctor.FAIL, f"RPC probe failed: {exc}")
+
+    installed_ver = codex.installed_version()
+    installed_tuple = codex.version_tuple(installed_ver) if installed_ver else None
+    serve_state = data["serve_state"]
+    running_codex = serve_state.get("codex_version")
+    if service_state in remote.ACTIVE_STATES and serve_state and installed_ver and running_codex != installed_ver:
+        running_label = running_codex or "pre-v0.4.9"
+        report.add("running codex binary", doctor.WARN,
+                   f"service runs codex {running_label}, while {installed_ver} is installed (`mycodex remote restart`)")
+
+    override_ver = cfg.get("client_version_override")
+    override_tuple = codex.version_tuple(override_ver) if override_ver else None
+    if override_ver and installed_tuple and override_tuple and installed_tuple >= override_tuple:
+        report.add("client version override", doctor.WARN,
+                   f"remote.client_version_override={override_ver} is <= installed codex {installed_ver} "
+                   "(ignored; clear with `mycodex remote start --client-version default`)")
+    effective_cv = remote.effective_client_version_override({"remote": cfg}, installed_ver=installed_ver)
+    effective_tuple = codex.version_tuple(effective_cv) if effective_cv else installed_tuple
+
+    cache_info = codex.model_cache_summary(relay_prof.home) if relay_prof else {}
+    if (live_models is not None and live_models) or cache_info.get("count"):
+        if live_models is not None and live_models:
+            visible_models = [m.get("model") or m.get("id") for m in live_models if not m.get("hidden")]
+            model_detail = f"live model/list has {len(live_models)} model(s); "
+        else:
+            visible_models = cache_info.get("visible_slugs") or []
+            model_detail = f"{cache_info['count']} cached in relay home; "
+        has_63 = "gpt-6.3-astra" in visible_models
+        has_newer = any(m.startswith(("gpt-6.3", "gpt-6.4", "gpt-7")) for m in visible_models)
+        model_ok = has_63 or has_newer
+        model_level = doctor.OK if model_ok else (doctor.WARN if cfg.get("mode") == "rotating" else doctor.INFO)
+        if has_63:
+            model_detail += "gpt-6.3-astra visible"
+        elif has_newer:
+            model_detail += f"top model {visible_models[0]} visible"
+        else:
+            model_detail += "gpt-6.3-astra not listed"
+        if not model_ok:
+            if not installed_ver and not effective_cv:
+                installed_ver = codex.version()
+                installed_tuple = codex.version_tuple(installed_ver) if installed_ver else None
+                effective_tuple = installed_tuple
+            if effective_tuple and effective_tuple < MIN_GPT63_ASTRA_VERSION:
+                model_detail += f" (codex {installed_ver}; upgrade to 0.177.1+ or use `--client-version 0.177.4`)"
+            elif cfg.get("mode") == "rotating":
+                model_detail += " (refresh relay cache with `mycodex remote models share <plus-account>`)"
+        report.add("model catalogue", model_level, model_detail)
 
     hidden_threads = threads.hidden()
     if hidden_threads:

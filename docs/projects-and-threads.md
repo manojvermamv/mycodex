@@ -165,7 +165,7 @@ socket, and the server speaks **JSON-RPC over WebSocket** on that stream:
 {"method": "initialized"}
 {"id": 2, "method": "project/list", "params": {}}
 {"id": 3, "method": "project/create", "params": {"name": "MyProject", "roots": [{"path": "/home/you/MyProject"}], "idempotencyKey": "my-script-myproject"}}
-{"id": 4, "method": "thread/start", "params": {"cwd": "/home/you/MyProject", "projectId": "<project id>"}}
+{"id": 4, "method": "thread/start", "params": {"cwd": "/home/you/MyProject", "projectId": "<project id>", "serviceName": "mycodex", "threadSource": "user"}}
 {"id": 5, "method": "thread/name/set", "params": {"threadId": "<thread id>", "name": "Login page"}}
 {"id": 6, "method": "turn/start", "params": {"threadId": "<thread id>", "input": [{"type": "text", "text": "Plan the login page."}]}}
 ```
@@ -216,7 +216,7 @@ name, prompt = sys.argv[2], sys.argv[3]
 sock, relay = remote_cmd.server_socket()           # the remote-control service's server
 with appserver.AppServer(sock, timeout=120) as server:
     project, created = projects.ensure(server, root)  # paginated lookup, idempotent creation
-    thread = server.result("thread/start", {"cwd": str(root), "projectId": project["id"]})["thread"]
+    thread = server.result("thread/start", {"cwd": str(root), "projectId": project["id"], "serviceName": "mycodex", "threadSource": "user"})["thread"]
     server.result("thread/name/set", {"threadId": thread["id"], "name": name})
     server.result("turn/start", {"threadId": thread["id"], "input": [{"type": "text", "text": prompt}]})
     print(thread["id"])
@@ -260,5 +260,5 @@ The remaining deferred service lifecycle note (R06) is tracked in [mycodex-audit
 
 These project/conversation commands ship in [v0.3.0](../CHANGELOG.md). The
 [everyday commands](cheatsheet.md) provide short examples, and `tools/run_tests.py` runs
-the isolated suite (currently **208** tests). Publication does not reload active sessions;
+the isolated suite (currently **229** tests). Publication does not reload active sessions;
 remaining edge cases and audit history are documented in [mycodex-audit-report.md](mycodex-audit-report.md).

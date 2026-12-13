@@ -1,7 +1,7 @@
 # Command and option guide
 
 Use this guide to choose a command and understand every mycodex option.
-This guide targets mycodex v0.4.8; see the [changelog](../CHANGELOG.md) and
+This guide targets mycodex v0.4.9; see the [changelog](../CHANGELOG.md) and
 [everyday commands](cheatsheet.md).
 
 Command names and flags stay compatible. A saved account is called a **profile**
@@ -701,6 +701,7 @@ mycodex remote start [OPTIONS]
 | `--cwd DIR` | Starting folder for new phone conversations; default is the saved folder or your home. |
 | `--sandbox MODE` | Default remote-control sandbox policy: read-only, workspace-write, danger-full-access, or default. |
 | `--approval POLICY` | Default remote-control approval policy: untrusted, on-request, never, or default. |
+| `--client-version VER` | Optional upstream client_version override for rotating /models & /responses (X.Y.Z, or default to clear). |
 | `--force` | Stop conflicting phone servers. Can interrupt their work. |
 | `--no-wait` | Return after starting the service, without waiting for connection confirmation. |
 | `-h, --help` | Show instructions without needing required values. |
@@ -723,6 +724,7 @@ mycodex [--profile NAME] remote-control [OPTIONS]
 | `--cwd DIR` | Starting folder for new phone conversations; default is the saved folder or your home. |
 | `--sandbox MODE` | Default remote-control sandbox policy: read-only, workspace-write, danger-full-access, or default. |
 | `--approval POLICY` | Default remote-control approval policy: untrusted, on-request, never, or default. |
+| `--client-version VER` | Optional upstream client_version override for rotating /models & /responses (X.Y.Z, or default to clear). |
 | `--force` | Stop conflicting phone servers. Can interrupt their work. |
 | `--no-wait` | Return after starting the service, without waiting for connection confirmation. |
 | `--foreground` | Advanced: run in this terminal, using profile/mode only. Other service options are not supported. |

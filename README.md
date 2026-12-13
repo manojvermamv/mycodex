@@ -8,7 +8,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-linux%20%2B%20systemd-0f172a?style=for-the-badge&logo=linux&logoColor=white)](#requirements)
-[![Codex CLI](https://img.shields.io/badge/codex%20cli-0.169-111827?style=for-the-badge)](https://developers.openai.com/codex/cli)
+[![Codex CLI](https://img.shields.io/badge/codex%20cli-0.169%20--%200.177-111827?style=for-the-badge)](https://developers.openai.com/codex/cli)
 [![Dependencies](https://img.shields.io/badge/dependencies-none-16a34a?style=for-the-badge)](#installation)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0e7490?style=for-the-badge)](LICENSE)
 
@@ -26,7 +26,7 @@
 
 `mycodex` runs the **official, unmodified Codex CLI** across multiple ChatGPT accounts on one Linux host. Each account keeps its own persistent login, every account shares one `~/.codex` (threads, history, config, skills, and SQLite databases), model requests rotate automatically to another ready account when one hits a limit, and a supervised `systemd` user service keeps **Codex remote control** connected to the ChatGPT mobile app.
 
-> **Zero external dependencies.** Pure Python standard library (`3.10+`) wrapping the official standalone `codex` binary (`0.169.x`).
+> **Zero external dependencies.** Pure Python standard library (`3.10+`) wrapping the official standalone `codex` binary (`0.169.x` / `0.177.x`; `0.177.1+` unlocks `gpt-6.3-astra` natively).
 
 <details>
 <summary><strong>Table of Contents</strong></summary>
@@ -101,7 +101,7 @@ See [docs/architecture.md](docs/architecture.md) for the details.
 |---|---|
 | Linux with a systemd user instance | Debian 13 tested. Enable lingering so remote control survives logout and reboot: `sudo loginctl enable-linger $USER` |
 | Python 3.10 or newer | standard library only; nothing to `pip install` |
-| [Codex CLI](https://developers.openai.com/codex/cli) 0.169.x | the official standalone CLI, `codex --version` |
+| [Codex CLI](https://developers.openai.com/codex/cli) 0.169.x / 0.177.x | the official standalone CLI, `codex --version` (`0.177.1+` for native GPT-6.3-Astra) |
 | ChatGPT accounts with Codex access | any plan that can use Codex |
 | ChatGPT mobile app (optional) | for remote control, signed in to the relay account |
 
@@ -343,8 +343,7 @@ mycodex quota redeem [NAME]  # consume one earned reset for NAME (default: activ
 # Optional retry controls: --idempotency-key KEY, --credit-id ID, --json
 ```
 
-Use `quota NAME` to restrict ordinary quota inspection; global `--profile NAME` currently
-does not restrict it. Inspection can refresh expiring credentials and write cached
+Use `quota NAME` or global `--profile NAME` to restrict ordinary quota inspection (pass `--all` to inspect every account). Inspection can refresh expiring credentials and write cached
 snapshots. Reset consumption returns `reset`, `alreadyRedeemed`, `nothingToReset`, or
 `noCredit`; the first two are successful CLI outcomes. Confirmed backend usage permission
 is required before a quota pause is cleared. Preserve `state/accounts.json` when retrying
@@ -377,6 +376,7 @@ mycodex rotation log [-n N] [-f]      # switches, pauses and token refreshes
 ```bash
 mycodex --profile NAME remote-control            # start or switch the phone link (rotating mode)
 mycodex --profile NAME remote-control --pinned   # one account, no rotation
+mycodex --profile NAME remote-control --client-version VER  # optional rotating upstream version floor
 mycodex remote-control --no-failover              # opt out of the new-start failover default
 mycodex remote-control --cwd ~/project           # default working directory for new phone threads
 mycodex remote-control --foreground              # run in this terminal instead of the service
@@ -639,7 +639,7 @@ and can replace an existing managed unit copy; it does not install an absent lau
 | An account stays `paused` after its limit reset | Check the saved reset date and time with `mycodex status` or `mycodex rotation status`. The next fresh prompt rechecks the account once that time is due; it returns to configured priority only after a live ready response. If usage is still limited or not confirmed, it remains paused. `mycodex rotation reset NAME` clears the pause manually. |
 | `another remote-control server is running` | Stop it, or rerun with `--force`. |
 | The remote service keeps restarting | `mycodex remote logs` and `mycodex doctor` |
-| `doctor` warns about an untested Codex version | mycodex was verified on Codex 0.169.x; check `mycodex remote status` and a short `mycodex exec` after updates. |
+| `doctor` warns about an untested Codex version | mycodex was verified on Codex 0.169.x and 0.177.x; check `mycodex remote status` and a short `mycodex exec` after updates. |
 
 ## Security and responsible use
 
@@ -666,11 +666,11 @@ and can replace an existing managed unit copy; it does not install an absent lau
 |---|---|
 | OS | Debian 13 (trixie), systemd 257 |
 | Python | 3.13 (3.10+ supported) |
-| Codex CLI | 0.169.0 |
+| Codex CLI | 0.169.0 / 0.177.4 |
 
-`mycodex doctor` warns when Codex moves outside the verified series.
+`mycodex doctor` warns when Codex moves outside the verified series (`0.169.x`, `0.177.x`).
 The installed experimental schema and isolated initialization were checked against
-0.169.0. A real reset redemption and pinned relay failover were not exercised.
+0.169.0 and 0.177.4. A real reset redemption and pinned relay failover were not exercised.
 
 ## Documentation
 
@@ -729,6 +729,6 @@ identity/pairing and project threads, and preserved independent Codex processes.
 
 The model catalogue routing decoupling, live backend fetching, plan-tier ranking, and
 **GPT-6.2 model family** support in **v0.4.3** were deployed at **2026-11-17 19:31:05 UTC**;
-**v0.4.8** (auto-refresh on project create/seed, `remote doctor`, sandbox/approval/trust flags, and doc updates) builds on the verified **v0.4.6** / **v0.4.7** `codex 0.169.0` work documented in [CHANGELOG.md](CHANGELOG.md)
+**v0.4.9** (Codex CLI `0.177.4` alignment, **GPT-6.3-Astra** remote-to-mobile relay listing & `Verdict("model")` failover, upgrade skew detection, test `Sandbox` isolation, and **229** isolated tests) builds on **v0.4.8** (auto-refresh on project create/seed, `remote doctor`, sandbox/approval/trust flags) and the verified **v0.4.6** / **v0.4.7** `codex 0.169.0` work documented in [CHANGELOG.md](CHANGELOG.md)
 and [docs/mycodex-audit-report.md](docs/mycodex-audit-report.md). Personal host notes, runtime state,
 credentials, and temporary recovery scripts are excluded from the public repository and archives.

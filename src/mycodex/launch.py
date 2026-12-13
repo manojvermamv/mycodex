@@ -27,6 +27,11 @@ _VALUE_FLAGS = frozenset({
     "-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox",
     "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "--local-provider",
     "--remote", "--remote-auth-token-env", "--enable", "--disable", "--listen", "--sock",
+    "--env", "--startup-client-info", "-o", "--output-last-message", "--output-schema",
+    "--thread-source", "--cyber-access-program",
+    "--ws-auth", "--ws-token-file", "--ws-token-sha256", "--ws-shared-secret-file",
+    "--ws-issuer", "--ws-audience", "--ws-max-clock-skew-seconds",
+    "--cloud-skills-snapshot", "--code-mode-host",
 })
 
 

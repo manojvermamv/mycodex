@@ -34,6 +34,7 @@ DEFAULTS: dict[str, Any] = {
         "mode": "rotating",       # rotating: model turns go through the rotation proxy; pinned: one account
         "profile": None,          # relay account the phone pairs with
         "models_source": None,    # Plus profile whose model cache is copied to the relay profile
+        "client_version_override": None,  # optional upstream client_version for rotating /models & /responses
         "cwd": None,              # working directory for the service (default: home)
         "sandbox": None,          # optional Codex sandbox_mode override for remote-control / seed
         "approval": None,         # optional Codex approval_policy override for remote-control / seed
@@ -62,7 +63,8 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def load(path: Path = paths.CONFIG_FILE) -> dict[str, Any]:
+def load(path: Path | None = None) -> dict[str, Any]:
+    path = paths.CONFIG_FILE if path is None else path
     try:
         raw = json.loads(path.read_text())
     except FileNotFoundError:
@@ -87,8 +89,13 @@ def load(path: Path = paths.CONFIG_FILE) -> dict[str, Any]:
         remote = check.object_value(data.get("remote"), "phone settings")
         if remote.get("mode") not in REMOTE_MODES:
             raise check.InvalidData("remote.mode must be rotating (share accounts) or pinned (one account)")
-        for key in ("profile", "models_source", "cwd", "sandbox", "approval"):
+        for key in ("profile", "models_source", "client_version_override", "cwd", "sandbox", "approval"):
             check.text_value(remote.get(key), "remote." + key, optional=True)
+        override_ver = remote.get("client_version_override")
+        if override_ver is not None:
+            parts = override_ver.split(".")
+            if len(parts) != 3 or not all(part.isascii() and part.isdigit() for part in parts):
+                raise check.InvalidData("remote.client_version_override must be a X.Y.Z version")
         if remote.get("sandbox") is not None and remote.get("sandbox") not in SANDBOX_MODES:
             raise check.InvalidData(f"remote.sandbox must be one of: {', '.join(SANDBOX_MODES)}")
         if remote.get("approval") is not None and remote.get("approval") not in APPROVAL_POLICIES:
@@ -111,7 +118,8 @@ def load(path: Path = paths.CONFIG_FILE) -> dict[str, Any]:
     return data
 
 
-def save(data: dict[str, Any], path: Path = paths.CONFIG_FILE) -> None:
+def save(data: dict[str, Any], path: Path | None = None) -> None:
+    path = paths.CONFIG_FILE if path is None else path
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -122,9 +130,11 @@ def save(data: dict[str, Any], path: Path = paths.CONFIG_FILE) -> None:
 
 
 @contextlib.contextmanager
-def editing(path: Path = paths.CONFIG_FILE) -> Iterator[dict[str, Any]]:
+def editing(path: Path | None = None) -> Iterator[dict[str, Any]]:
     """Read-modify-write under an exclusive lock."""
     import fcntl  # POSIX only; imported lazily so unit tests can run elsewhere
+
+    path = paths.CONFIG_FILE if path is None else path
 
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_suffix(".lock")

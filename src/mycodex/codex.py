@@ -25,9 +25,58 @@ def version() -> str | None:
     return match.group(1) if match else None
 
 
+def version_tuple(raw: str | None = None) -> tuple[int, int, int] | None:
+    text = version() if raw is None else raw
+    if not text:
+        return None
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", text)
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3))) if match else None
+
+
+_INSTALLED_VER_CACHE: dict[tuple[str, int, int], str | None] = {}
+
+
 def resolved_binary() -> Path | None:
-    found = paths.which("codex")
-    return Path(found).resolve() if found else None
+    found = paths.codex_bin()
+    candidate = Path(found)
+    if os.sep not in found and "/" not in found:
+        which_found = paths.which(found)
+        if not which_found:
+            return None
+        candidate = Path(which_found)
+    elif not candidate.exists():
+        return None
+    try:
+        return candidate.resolve()
+    except OSError:
+        return candidate
+
+
+def installed_version() -> str | None:
+    """Best-effort installed Codex CLI version from bundle metadata (or binary `--version` cached by stat)."""
+    binary = resolved_binary()
+    if not binary:
+        return None
+    manifest = binary.parent.parent / "codex-package.json"
+    try:
+        raw = json.loads(manifest.read_text(encoding="utf-8")).get("version")
+        if isinstance(raw, str):
+            match = re.search(r"(\d+\.\d+\.\d+)", raw)
+            if match:
+                return match.group(1)
+    except (OSError, ValueError, TypeError):
+        pass
+    match = re.search(r"/releases/(\d+\.\d+\.\d+)-", str(binary))
+    if match:
+        return match.group(1)
+    try:
+        st = binary.stat()
+    except OSError:
+        return None
+    key = (str(binary), st.st_mtime_ns, st.st_size)
+    if key not in _INSTALLED_VER_CACHE:
+        _INSTALLED_VER_CACHE[key] = version()
+    return _INSTALLED_VER_CACHE[key]
 
 
 def package_info() -> dict[str, Any]:
@@ -118,9 +167,14 @@ def _warn_sqlite(op: str, exc: sqlite3.Error) -> None:
     print(f"mycodex: sqlite error in {op}: {exc}", file=sys.stderr)
 
 
+def _sqlite_suffix_num(path: Path) -> tuple[int, str]:
+    tail = path.stem.rsplit("_", 1)[-1]
+    return (int(tail) if tail.isdigit() else -1, path.name)
+
+
 def _connect(name_prefix: str) -> sqlite3.Connection | None:
     home = paths.SHARED_CODEX_HOME
-    candidates = sorted(home.glob(f"{name_prefix}_*.sqlite"))
+    candidates = sorted(home.glob(f"{name_prefix}_*.sqlite"), key=_sqlite_suffix_num)
     if not candidates:
         return None
     try:
@@ -279,8 +333,13 @@ def _read_sysctl_flag(path: str) -> str | None:
 def sandbox_status() -> dict[str, Any]:
     """Check whether Linux bubblewrap (bwrap) sandboxing is ready on PATH without restrictions."""
     bwrap_on_path = paths.which("bwrap")
-    rel_glob = sorted((paths.SHARED_CODEX_HOME / "packages" / "standalone" / "releases").glob("*/codex-resources/bwrap"))
-    bwrap_bundled = str(rel_glob[-1]) if rel_glob else None
+    binary = resolved_binary()
+    active_bwrap = (binary.parent.parent / "codex-resources" / "bwrap") if binary else None
+    if active_bwrap and active_bwrap.exists():
+        bwrap_bundled = str(active_bwrap)
+    else:
+        rel_glob = sorted((paths.SHARED_CODEX_HOME / "packages" / "standalone" / "releases").glob("*/codex-resources/bwrap"))
+        bwrap_bundled = str(rel_glob[-1]) if rel_glob else None
     clone_val = _read_sysctl_flag("/proc/sys/kernel/unprivileged_userns_clone")
     apparmor_val = _read_sysctl_flag("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
     userns_restricted = (clone_val == "0") or (apparmor_val == "1")
@@ -455,3 +514,43 @@ def recent_proxy_errors(limit: int = 20, path: Path | None = None, since_seconds
                 continue
         hits.append(line)
     return hits[-limit:]
+
+
+def model_cache_summary(home: Path) -> dict[str, Any]:
+    """Read-only summary of `<home>/models_cache.json` without modifying or failing on corrupt files."""
+    cache_path = home / "models_cache.json"
+    info: dict[str, Any] = {
+        "exists": False,
+        "valid_envelope": False,
+        "client_version": None,
+        "fetched_at": None,
+        "count": 0,
+        "slugs": [],
+        "visible_slugs": [],
+    }
+    try:
+        if cache_path.is_symlink() or not cache_path.is_file():
+            return info
+        info["exists"] = True
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return info
+    if not isinstance(data, dict):
+        return info
+    models = data.get("models")
+    if not isinstance(models, list):
+        return info
+    slugs: list[str] = []
+    visible: list[str] = []
+    for item in models:
+        if isinstance(item, dict) and isinstance(item.get("slug"), str):
+            slugs.append(item["slug"])
+            if item.get("visibility", "list") == "list":
+                visible.append(item["slug"])
+    info["valid_envelope"] = all(k in data for k in ("fetched_at", "etag", "client_version", "identity"))
+    info["client_version"] = data.get("client_version") if isinstance(data.get("client_version"), str) else None
+    info["fetched_at"] = data.get("fetched_at") if isinstance(data.get("fetched_at"), str) else None
+    info["count"] = len(slugs)
+    info["slugs"] = slugs
+    info["visible_slugs"] = visible
+    return info

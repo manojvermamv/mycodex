@@ -47,7 +47,8 @@ Rules mycodex follows:
 | `proxy.py` | rotation proxy, due quota-pause checks, priority restoration, and active response affinity |
 | `model_cache.py` | safe validated, atomic relay model-catalogue copying |
 | `launch.py` | starting codex as a profile, with or without the proxy |
-| `remote.py`, `remote_cmd.py` | the remote-control service and its commands |
+| `remote.py`, `remote_cmd.py` | the remote-control service, `remote doctor`, and its commands |
+| `auto_resume.py` | opt-in halt diagnosis (`quota_5h` / `approval` / `other`), 5h reset scheduling, and retry dispatch |
 | `threads.py`, `migrate.py` | thread list and adoption, prodex migration |
 | `doctor.py`, `views.py`, `procs.py` | diagnostics, status, process discovery |
 | `codex.py` | official installation/daemon inspection and read-only database queries |
@@ -187,13 +188,14 @@ The rules are adapted from prodex's runtime error policy:
 |---|---|---|
 | 429/402/403 with `usage_limit_reached`, `insufficient_quota`, … or "you've hit your usage limit" | quota | pause until `resets_at` (refined from the usage endpoint), next account |
 | 429 with `rate_limit_exceeded` / `slow_down`, or any other 429 | rate | pause 90 s, next account |
+| 400/402/403/404 or SSE error with `model_not_found` / `model_not_in_accessible_catalog` / `unsupported_model` | model | rotate to next account without pausing the profile |
 | 402/403 with `deactivated_workspace` | profile | pause 6 h, next account |
 | 401 | auth | refresh that account's token once and retry; if it fails again, pause and move on |
-| 5xx, overload, 400, anything else | other | pass through (Codex has its own retries) |
+| 5xx, overload, other 400, anything else | other | pass through (Codex has its own retries) |
 
 For SSE responses the proxy holds back the first events (`response.created`,
 `response.in_progress`) for up to four seconds. If the first real event is a
-`response.failed` or `error` with a quota, rate or workspace code, the stream is dropped
+`response.failed` or `error` with a quota, rate, model, or workspace code, the stream is dropped
 and the request goes to the next account. The buffer is also limited to approximately
 256 KiB. Otherwise held events and the rest of the stream are passed through. Commitment
 can occur on bookkeeping timeout/size limits before visible answer text; after commit
@@ -228,7 +230,7 @@ login/reauth installation do not acquire it, leaving a shared-account refresh ra
 - `state/accounts.json`: pauses, quota snapshots, adoption mappings, and pending reset
   idempotency keys. Reads may be cached for two seconds; writes use an advisory lock and
   atomic replacement. This file is not wholly disposable: deleting it loses durable
-  adoption/retry identity. Corrupt JSON currently becomes empty state, an open issue.
+  adoption/retry identity. Corrupt JSON raises `StateError` and preserves the file.
 - `state/logs/proxy.log`: one line per request, switch, pause and refresh, without
   secrets, rotated at 5 MB (`mycodex rotation log`).
 - `state/proxies/<pid>.json`: the port and owner of each running proxy;
@@ -253,8 +255,11 @@ The settings schema version is 2. Its defaults include:
 | `rotation.auto_redeem` | `false` | opt-in: weekly quota 0%, at least one credit, in account order |
 | `remote.mode` | `rotating` | separate service mode; global terminal rotation switch does not pin it |
 | `remote.models_source` | `null` | saved Plus model-cache source; optional refresh before managed server startup |
+| `remote.client_version_override` | `null` | optional upstream `client_version` / `Version` / `User-Agent` floor in rotating mode (e.g. `0.177.4` for `gpt-6.3-astra` on older CLIs; ignored once installed CLI `>=` override) |
 | `remote.failover` | `true` | new-start default; restart preserves the stored value |
 | `remote.failover_check_seconds` | `300` | periodic service check, with a 60-second minimum |
+| `auto_resume.enabled` | `false` | opt-in 5h-quota auto-resume; per-thread IDs can also opt in via `auto_resume.threads` |
+| `auto_resume.buffer_seconds`, `backoff_seconds`, `max_retries_per_turn` | `60`, `30`, `1` | wake-up delay past `reset_at`, recheck delay, and max retry attempts per halted turn |
 
 Proxy pool/policy refresh is cached for up to 20 seconds. An updated config can therefore
 affect supported policy in a running proxy after that delay, but changing source files
@@ -424,7 +429,7 @@ leaves the account homes untouched. Threads prodex created keep their provider t
 
 ## Compatibility guards
 
-The proxy relies on Codex 0.169 behaviour: the `openai_base_url` setting, the immediate
+The proxy relies on Codex 0.169 / 0.177 behaviour: the `openai_base_url` setting, the immediate
 HTTPS fallback after a 426, the `auth.json` layout and refresh endpoint, and the
 app-server methods above. `mycodex doctor` reports other Codex versions as a warning; after
 a Codex update, check `mycodex remote status` and a short `mycodex exec`.
@@ -445,8 +450,9 @@ end-to-end proxy run against a local fake backend: a usage limit moves the reque
 next account, a failure inside the stream before output does too, a 401 refreshes once,
 exhausted accounts return the earliest reset, active turn-state bindings retain affinity,
 completed tokens keep issuer filtering, and WebSocket upgrades get 426.
-The suite contains 145 tests across three files as of 2026-10-08 (the 2026-10-05
-v0.3.0 suite had 114). New regressions cover reset-due priority restoration, active
+The suite contains 229 isolated tests across 7 files (`test_core.py`, `test_improvements.py`,
+`test_codex_0169_audit.py`, `test_auto_resume.py`, `test_remote_enhancements.py`,
+`test_validation_and_help.py`, and `test_codex_0177_and_astra.py`). New regressions cover reset-due priority restoration, active
 response affinity and overlapping ownership, completed-header recovery, no-order quota
 ranking, model-cache copying and startup warnings, source/destination safety, bounded
 FIFO rejection, and deeply nested JSON failures. Added workflow
@@ -493,4 +499,4 @@ and no service restart is part of source/help updates.
 ## Published release and host verification
 
 [Changelog](../CHANGELOG.md) and [mycodex-audit-report.md](mycodex-audit-report.md) record
-the release history, `codex 0.169.0` alignment fixes, and the isolated test suite.
+the release history, `codex 0.169.0` / `0.177.4` alignment fixes, and the isolated test suite.

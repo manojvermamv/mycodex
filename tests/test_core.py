@@ -279,11 +279,35 @@ class Sandbox:
         root = Path(self.tmp.name)
         self.shared = root / "codex"
         self.state = root / "state"
+        self.tool = root / "tool"
+        self.xdg_config = root / "xdg_config"
+        self.xdg_state = root / "xdg_state"
+        self.prodex = root / "prodex"
+        self.local_bin = root / "local_bin"
         self.shared.mkdir()
         self.patches = [mock.patch.multiple(
-            "mycodex.paths", SHARED_CODEX_HOME=self.shared, PROFILES_ROOT=self.shared / "profiles",
-            STATE_DIR=self.state, ACCOUNTS_STATE=self.state / "accounts.json", PROXIES_DIR=self.state / "proxies",
-            LOCKS_DIR=self.state / "locks", LOG_DIR=self.state / "logs", PROXY_LOG=self.state / "logs" / "proxy.log")]
+            "mycodex.paths",
+            MYCODEX_HOME=self.tool,
+            CONFIG_FILE=self.tool / "config.json",
+            SERVE_STATE=self.state / "remote-serve.json",
+            UNIT_SOURCE=self.tool / "systemd" / "mycodex-remote.service",
+            SYSTEMD_USER_DIR=self.xdg_config / "systemd" / "user",
+            REMOTE_UNIT_FILE=self.xdg_config / "systemd" / "user" / "mycodex-remote.service",
+            LOCAL_BIN=self.local_bin,
+            PATH_LINK=self.local_bin / "mycodex",
+            LEGACY_CONFIG_DIR=self.xdg_config / "mycodex",
+            LEGACY_STATE_DIR=self.xdg_state / "mycodex",
+            PRODEX_HOME=self.prodex,
+            PRODEX_PROFILES=self.prodex / "profiles",
+            SHARED_CODEX_HOME=self.shared,
+            PROFILES_ROOT=self.shared / "profiles",
+            STATE_DIR=self.state,
+            ACCOUNTS_STATE=self.state / "accounts.json",
+            PROXIES_DIR=self.state / "proxies",
+            LOCKS_DIR=self.state / "locks",
+            LOG_DIR=self.state / "logs",
+            PROXY_LOG=self.state / "logs" / "proxy.log",
+        )]
         for patch in self.patches:
             patch.start()
         from mycodex import state

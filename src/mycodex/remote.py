@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import appserver, codex, config, launch, model_cache, paths, procs, profiles, quota, ui
+from . import __version__, appserver, codex, config, launch, model_cache, paths, procs, profiles, quota, ui
 
 EXIT_FAILOVER = 75
 ACTIVE_STATES = ("active", "activating", "reloading")   # systemd ActiveState values meaning "running or about to"
@@ -149,7 +149,8 @@ def read_serve_state() -> dict[str, Any]:
         return {}
 
 
-def next_relay(current: str, cfg: dict[str, Any]) -> str | None:
+def next_relay(current: str, cfg: dict[str, Any] | None = None) -> str | None:
+    cfg = config.load() if cfg is None else cfg
     pool = [p for p in profiles.all(cfg) if p.logged_in and p.name != current
             and p.name not in cfg["rotation"]["disabled"]]
     order = cfg["rotation"]["order"]
@@ -165,6 +166,22 @@ def _say(message: str) -> None:
     print(f"mycodex-remote: {message}", file=sys.stderr, flush=True)
 
 
+def effective_client_version_override(cfg: dict[str, Any], installed_ver: str | None = None) -> str | None:
+    """Apply remote.client_version_override only as a floor above the installed Codex CLI in rotating mode."""
+    remote_cfg = cfg.get("remote") or {}
+    if remote_cfg.get("mode", "rotating") != "rotating":
+        return None
+    override = remote_cfg.get("client_version_override")
+    if not override:
+        return None
+    installed = codex.installed_version() if installed_ver is None else installed_ver
+    installed_tuple = codex.version_tuple(installed) if installed else None
+    override_tuple = codex.version_tuple(override)
+    if installed_tuple and override_tuple and installed_tuple >= override_tuple:
+        return None
+    return override
+
+
 def _sync_configured_models(cfg: dict[str, Any], target: profiles.Profile) -> None:
     """Refresh the relay cache without changing the service lifecycle."""
     source_name = cfg["remote"].get("models_source")
@@ -174,8 +191,16 @@ def _sync_configured_models(cfg: dict[str, Any], target: profiles.Profile) -> No
     if not source:
         _say("warning: configured model cache source is unavailable; continuing")
         return
+    installed = codex.installed_version()
+    override = effective_client_version_override(cfg, installed_ver=installed)
+    source_summary = codex.model_cache_summary(source.home)
+    stale_cache = bool(installed and source_summary.get("client_version")
+                       and source_summary["client_version"] != installed)
     try:
-        model_cache.sync(source, target)
+        if override or stale_cache:
+            model_cache.sync(source, target, refresh=True, client_version=override)
+        else:
+            model_cache.sync(source, target)
     except model_cache.ModelCacheError as exc:
         _say(f"warning: model cache sync failed; continuing: {exc}")
 
@@ -200,7 +225,10 @@ def run_server(profile: profiles.Profile, mode: str, cfg: dict[str, Any], servic
     profiles.prepare_home(profile.home)
     env = launch.codex_env(profile, "remote-serve")
     remote_cfg = cfg["remote"]
-    proxy = RotationProxy(profile.name, role="remote", echo=service).start() if mode == "rotating" else None
+    installed_codex = codex.installed_version()
+    override = effective_client_version_override(cfg, installed_ver=installed_codex) if mode == "rotating" else None
+    proxy = (RotationProxy(profile.name, role="remote", echo=service, client_version_override=override).start()
+             if mode == "rotating" else None)
     sandbox = remote_cfg.get("sandbox")
     approval = remote_cfg.get("approval")
     argv = [paths.codex_bin(), *server_args(mode, proxy.base_url if proxy else None,
@@ -208,12 +236,15 @@ def run_server(profile: profiles.Profile, mode: str, cfg: dict[str, Any], servic
     _say(f"starting mode={mode} relay={profile.name}"
          + (f" sandbox={sandbox}" if sandbox else "")
          + (f" approval={approval}" if approval else "")
+         + (f" client_version={override}" if override else "")
          + (f" proxy=127.0.0.1:{proxy.port}" if proxy else ""))
 
     def started(child: subprocess.Popen[bytes]) -> None:
         if service:
             _write_serve_state({"pid": os.getpid(), "child_pid": child.pid, "mode": mode, "profile": profile.name,
                                 "sandbox": sandbox, "approval": approval,
+                                "client_version_override": override,
+                                "codex_version": installed_codex, "mycodex_version": __version__,
                                 "proxy_port": proxy.port if proxy else None, "started_at": time.time()})
 
     interval = max(60, int(remote_cfg.get("failover_check_seconds") or 300))
@@ -232,7 +263,7 @@ def run_server(profile: profiles.Profile, mode: str, cfg: dict[str, Any], servic
         exhausted = q.status == "auth invalid" or (mode == "pinned" and q.status == "limited")
         if not exhausted:
             return None
-        replacement = next_relay(profile.name, cfg)
+        replacement = next_relay(profile.name)
         if not replacement:
             _say(f"relay {profile.name} is {q.status}; no ready replacement")
             return None

@@ -17,6 +17,7 @@ event. The rules are adapted from prodex's runtime error policy (Apache-2.0, see
 
   quota      usage_limit_reached, insufficient_quota, ...   block until reset, next account
   rate       rate_limit_exceeded, other 429                 block briefly, next account
+  model      model_not_found, unsupported_model, ...        rotate without blocking account
   profile    deactivated_workspace                          block for hours, next account
   401        expired or revoked token                       refresh once, then next account
   other      overload, 5xx, bad request, ...                pass through (Codex retries)
@@ -39,6 +40,7 @@ import http.server
 import json
 import os
 import queue
+import re
 import socket
 import ssl
 import sys
@@ -96,13 +98,13 @@ OVERLOAD_PHRASES = ("selected model is at capacity", "backend under high demand"
 # ----------------------------------------------------------------------------- classification
 @dataclass
 class Verdict:
-    kind: str                 # quota | rate | profile | auth | overload | transient | other
+    kind: str                 # quota | rate | profile | auth | model | overload | transient | other
     message: str = ""
     resets_at: int | None = None
 
     @property
     def rotates(self) -> bool:
-        return self.kind in ("quota", "rate", "profile", "auth")
+        return self.kind in ("quota", "rate", "profile", "auth", "model")
 
 
 def _walk(value: Any, codes: set[str], texts: list[str], resets: list[int]) -> None:
@@ -141,22 +143,28 @@ def classify(status: int | None, body: bytes) -> Verdict:
     workspace = "workspace is out of credits" in text or "workspace_member_credits_depleted" in text \
         or ("out of credits" in text and "workspace owner" in text and "refill" in text)
     quota_hit = bool(codes & QUOTA_CODES) or usage or workspace
-    model_unsupported = bool(codes & MODEL_CODES) or ("model" in text and ("not supported" in text or "not available" in text or "not found" in text))
+    model_unsupported = bool(codes & MODEL_CODES) or (
+        "model_not_in_accessible_catalog" in text
+        or "not supported when using codex" in text
+        or "does not have access to" in text
+        or ("model" in text and ("this model is not available" in text
+                                 or ("requested model" in text and "not found" in text)))
+    )
     rate = bool(codes & RATE_CODES)
     gone = bool(codes & PROFILE_CODES) or "deactivated_workspace" in text
     overload = bool(codes & OVERLOAD_CODES) or any(p in text for p in OVERLOAD_PHRASES)
     if status is None:
-        for kind, hit in (("profile", gone), ("overload", overload), ("quota", quota_hit or model_unsupported), ("rate", rate)):
+        for kind, hit in (("profile", gone), ("overload", overload), ("quota", quota_hit), ("model", model_unsupported), ("rate", rate)):
             if hit:
                 return Verdict(kind, message, resets_at)
         return Verdict("other", message, resets_at)
     if status in (400, 402, 403, 404):
         if gone:
             return Verdict("profile", message)
-        if model_unsupported:
-            return Verdict("quota", message, resets_at)
         if status in (402, 403) and quota_hit:
             return Verdict("quota", message, resets_at)
+        if model_unsupported:
+            return Verdict("model", message)
         return Verdict("other", message)
     if status == 429:
         if rate:
@@ -356,13 +364,48 @@ class _Reader(threading.Thread):
             self.items.put(None)
 
 
-PAID_PLANS = ("plus", "pro", "team", "enterprise")
+_CODEX_UA_RE = re.compile(r"(codex_[A-Za-z0-9_]+/)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+_CODEX_UA_TAIL_RE = re.compile(r"(;\s*)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(\))")
 
 
 def _is_paid_plan(profile: Profile, cached: Any) -> bool:
-    """Paid accounts (known from the login or the last quota check) can serve the full model list."""
-    plan = profiles.identity(profile.home).get("plan") or (cached.plan if cached else None)
-    return plan in PAID_PLANS
+    """Paid accounts (known from quota or login claims) can serve the full model list."""
+    q_plan = cached.plan if cached else None
+    id_plan = profiles.identity(profile.home).get("plan")
+    for candidate in (q_plan, id_plan):
+        if candidate and str(candidate).lower() not in ("free", "unknown"):
+            return True
+    return False
+
+
+def _rewrite_request_version(path: str, headers: dict[str, str], override: str | None) -> tuple[str, dict[str, str]]:
+    """Apply an explicit client_version override consistently across `/models` and `/responses`."""
+    if not override:
+        return path, headers
+    parts = urllib.parse.urlsplit(path)
+    rewritten_path = path
+    is_models = parts.path.rstrip("/").endswith("/models")
+    if is_models:
+        query_items = [(k, override if k == "client_version" else v)
+                       for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)]
+        if not any(k == "client_version" for k, _ in query_items):
+            query_items.append(("client_version", override))
+        rewritten_path = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path,
+                                                  urllib.parse.urlencode(query_items), parts.fragment))
+    updated = dict(headers)
+    saw_version = False
+    for key, value in list(updated.items()):
+        lower = key.lower()
+        if lower == "version":
+            updated[key] = override
+            saw_version = True
+        elif lower == "user-agent":
+            ua = _CODEX_UA_RE.sub(lambda m: m.group(1) + override, value, count=1)
+            ua = _CODEX_UA_TAIL_RE.sub(lambda m: m.group(1) + override + m.group(2), ua, count=1)
+            updated[key] = ua
+    if not saw_version and parts.path.startswith("/backend-api/codex/"):
+        updated["Version"] = override
+    return rewritten_path, updated
 
 
 @dataclass
@@ -478,19 +521,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except (state.StateError, SystemExit) as exc:
             self._local(503, {"error": {"type": "mycodex_settings", "message": str(exc)}})
             return
-        is_models_path = self.path.split("?")[0].endswith("/models")
-        if is_models_path and plan:
-            _, cfg = proxy.pool()
+        is_models_path = self.path.split("?")[0].rstrip("/").endswith("/models")
+        if is_models_path:
+            members, cfg = proxy.pool()
+            blocked = state.blocks()
             models_source_name = cfg.get("remote", {}).get("models_source")
-            plan = [p for p in plan if getattr(quota.cached(p.name), "status", None) != "auth invalid"]
-            best_profile = next((p for p in plan if p.name == models_source_name), None) if models_source_name else None
-            if not best_profile:
-                for p in plan:
-                    if _is_paid_plan(p, quota.cached(p.name)):
-                        best_profile = p
-                        break
-            if best_profile:
-                plan = [best_profile] + [p for p in plan if p != best_profile]
+            candidates = [
+                p for p in members
+                if getattr(quota.cached(p.name), "status", None) != "auth invalid"
+                and not str(blocked.get(p.name, (0, ""))[1]).startswith(("auth:", "profile:"))
+            ]
+            ordered_models: list[Profile] = []
+            if models_source_name:
+                src = next((p for p in candidates if p.name == models_source_name), None)
+                if src:
+                    ordered_models.append(src)
+            for p in plan:
+                if p in candidates and p not in ordered_models \
+                        and _is_paid_plan(p, quota.cached(p.name) or quota.stored(p.name)):
+                    ordered_models.append(p)
+            for p in candidates:
+                if p not in ordered_models \
+                        and _is_paid_plan(p, quota.cached(p.name) or quota.stored(p.name)):
+                    ordered_models.append(p)
+            for p in plan:
+                if p in candidates and p not in ordered_models:
+                    ordered_models.append(p)
+            for p in candidates:
+                if p not in ordered_models:
+                    ordered_models.append(p)
+            plan = ordered_models
         if not plan:
             self._local(503, {"error": {"type": "mycodex_no_account",
                                         "message": "mycodex: no logged-in profile is available "
@@ -523,6 +583,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                  session: str | None) -> Failure | BaseException | None:
         """None = response delivered to Codex; Failure = try the next account; exception = give up."""
         proxy = self.server.proxy
+        record_turn = not self.path.split("?")[0].rstrip("/").endswith("/models")
         try:
             creds = auth.credentials(profile.home)
         except auth.AuthError as exc:
@@ -535,8 +596,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         refreshed = False
         while True:
             headers = self._headers_for(creds, proxy.turn_state_belongs(turn_state, profile.name))
+            upstream_path, headers = _rewrite_request_version(self.path, headers, proxy.client_version_override)
             try:
-                response = self.upstream.send(self.command, self.path, headers, body)
+                response = self.upstream.send(self.command, upstream_path, headers, body)
             except (OSError, http.client.HTTPException) as exc:
                 return exc
             if response.status == 401:
@@ -558,26 +620,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raw = self.upstream.drain(response)
                 verdict = classify(response.status, raw)
                 if verdict.rotates:
-                    proxy.penalize(profile, verdict, response.status)
+                    if verdict.kind == "model":
+                        proxy.log.write("model-unavailable", profile=profile.name, status=response.status,
+                                        reason=json.dumps(verdict.message[:120]))
+                    else:
+                        proxy.penalize(profile, verdict, response.status)
                     return Failure(verdict, response.status, response.reason, response.getheaders(), raw, profile.name)
-                lease = proxy.served(profile, session, turn_state, response)
+                lease = proxy.served(profile, session, turn_state, response) if record_turn else None
                 try:
                     self._send_buffered(response.status, response.reason, response.getheaders(), raw)
                 finally:
-                    proxy.finish_turn(lease)
+                    if lease is not None:
+                        proxy.finish_turn(lease)
                 return None
             if "text/event-stream" in (response.getheader("Content-Type") or ""):
-                return self._stream(response, profile, session, turn_state)
-            lease = proxy.served(profile, session, turn_state, response)
+                return self._stream(response, profile, session, turn_state, record_turn=record_turn)
+            lease = proxy.served(profile, session, turn_state, response) if record_turn else None
             try:
                 self._forward_body(response)
             finally:
-                proxy.finish_turn(lease)
+                if lease is not None:
+                    proxy.finish_turn(lease)
             return None
 
     # -- responses -------------------------------------------------------------------------
     def _stream(self, response: http.client.HTTPResponse, profile: Profile, session: str | None,
-                turn_state: str | None) -> Failure | BaseException | None:
+                turn_state: str | None, record_turn: bool = True) -> Failure | BaseException | None:
         proxy = self.server.proxy
         reader = _Reader(response)
         reader.start()
@@ -605,10 +673,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if decision == "fail" and verdict is not None:
             self.upstream.discard()
             response.close()
-            proxy.penalize(profile, verdict, response.status)
+            if verdict.kind == "model":
+                proxy.log.write("model-unavailable", profile=profile.name, status=response.status,
+                                reason=json.dumps(verdict.message[:120]))
+            else:
+                proxy.penalize(profile, verdict, response.status)
             return Failure(verdict, response.status, response.reason, response.getheaders(), buffer, profile.name)
 
-        lease = proxy.served(profile, session, turn_state, response)
+        lease = proxy.served(profile, session, turn_state, response) if record_turn else None
         try:
             self._start_chunked(response.status, response.reason, response.getheaders())
             alive = self._chunk(buffer)
@@ -628,7 +700,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 response.close()
                 self.close_connection = True
         finally:
-            proxy.finish_turn(lease)
+            if lease is not None:
+                proxy.finish_turn(lease)
         return None
 
     def _forward_body(self, response: http.client.HTTPResponse) -> None:
@@ -755,10 +828,12 @@ class _TurnLease:
 
 
 class RotationProxy:
-    def __init__(self, owner: str, role: str = "session", echo: bool = False, upstream: str | None = None):
+    def __init__(self, owner: str, role: str = "session", echo: bool = False, upstream: str | None = None,
+                 client_version_override: str | None = None):
         self.owner = owner
         self.role = role
         self.upstream = upstream or os.environ.get("MYCODEX_UPSTREAM") or UPSTREAM
+        self.client_version_override = client_version_override
         self.current = owner
         self.lock = threading.RLock()
         self.sessions: dict[str, tuple[str, float]] = {}
@@ -795,7 +870,8 @@ class RotationProxy:
                                                   "role": self.role, "started_at": int(self.started)}))
         except OSError:
             self._registry = None
-        self.log.write("start", owner=self.owner, port=self.port, upstream=self.upstream)
+        self.log.write("start", owner=self.owner, port=self.port, upstream=self.upstream,
+                       client_version_override=self.client_version_override)
         return self
 
     def stop(self) -> None:
@@ -834,8 +910,9 @@ class RotationProxy:
             turn_owner = (binding[0] if binding and turn_state in self._active_turns
                           else self._lookup(self.turns, turn_state))
         unconfirmed: set[str] = set()
+        just_cleared: set[str] = set()
         if fresh_turn and not turn_owner:
-            unconfirmed = self._reconcile_due_quota_pauses(members)
+            unconfirmed, just_cleared = self._reconcile_due_quota_pauses(members)
         blocked = state.blocks()
         usable = [p for p in members if p.name not in blocked and p.name not in unconfirmed]
         threshold = cfg["rotation"].get("min_quota_headroom", 0)
@@ -857,7 +934,7 @@ class RotationProxy:
             else:
                 headroom = cached.remaining if cached and cached.remaining is not None else 50.0
             order_rank = order.index(p.name) if p.name in order else len(order)
-            plan_tier = 0 if _is_paid_plan(p, cached) else 1
+            plan_tier = 0 if _is_paid_plan(p, cached or quota.stored(p.name)) else 1
             affinity_rank = 0 if p.name in (session_owner, current) else 1
             return (order_rank, plan_tier, -headroom, affinity_rank, p.name)
 
@@ -876,6 +953,18 @@ class RotationProxy:
                 if name in by_name and by_name[name] not in result:
                     result.append(by_name[name])
         result += [p for p in sorted(usable, key=rank) if p not in result]
+        if not turn_owner and fresh_turn and len(result) > 1 and result[0].name != redeemed \
+                and result[0].name not in just_cleared:
+            cached0 = quota.cached(result[0].name, max_age=300)
+            if cached0 and cached0.status in ("auth invalid", "limited"):
+                better = [m for m in result[1:] if (c := quota.cached(m.name, max_age=300)) and c.eligible]
+                if not better:
+                    better = [m for m in result[1:]
+                              if m.name not in just_cleared
+                              and not ((c := quota.cached(m.name, max_age=300))
+                                       and c.status in ("auth invalid", "limited"))]
+                if better:
+                    result = better + [p for p in result if p not in better]
         if not turn_owner and threshold and fresh_turn and result and result[0].name != redeemed:
             def headroom(p: Profile) -> float | None:
                 cached = quota.cached(p.name, max_age=300)
@@ -934,11 +1023,12 @@ class RotationProxy:
             break
         return None
 
-    def _reconcile_due_quota_pauses(self, members: list[Profile]) -> set[str]:
+    def _reconcile_due_quota_pauses(self, members: list[Profile]) -> tuple[set[str], set[str]]:
         """Refresh reset-due quota pauses before ranking a new model request."""
         now = time.time()
         member_by_name = {profile.name: profile for profile in members}
         unconfirmed: set[str] = set()
+        cleared: set[str] = set()
         for name, (until, reason) in state.quota_pauses().items():
             profile = member_by_name.get(name)
             if profile is None:
@@ -959,11 +1049,12 @@ class RotationProxy:
             if checked.eligible and checked.usage_allowed is True:
                 state.clear_quota_pause(name)
                 unconfirmed.discard(name)
+                cleared.add(name)
                 continue
             retry_until = checked.usable_again_at if checked.status == "limited" else None
             state.set_quota_pause(name, retry_until if retry_until and retry_until > now else now + QUOTA_RECHECK_DELAY,
                                   reason)
-        return unconfirmed
+        return unconfirmed, cleared
 
     def redeem(self, profile: Profile) -> bool:
         from . import redemption
@@ -1006,8 +1097,9 @@ class RotationProxy:
                 self.turns[key] = (profile.name, now)
             if len(self.sessions) > MAX_BINDINGS or len(self.turns) > MAX_BINDINGS:
                 self._prune(now)
+            if previous != profile.name:
+                self.switches += 1
         if previous != profile.name:
-            self.switches += 1
             self.log.write("switch", **{"from": previous, "to": profile.name, "session": _short(session)})
         return lease
 
@@ -1057,7 +1149,9 @@ class RotationProxy:
 
     def _learn_reset(self, profile: Profile, expected_until: int) -> None:
         """Ask the usage endpoint when a just-blocked account frees up, and use that time."""
-        q = quota.fetch(profile)
+        # Do not overwrite state/accounts.json quota snapshots here: concurrent auto_redeem
+        # writes the authoritative post-redemption snapshot under redemption._lock().
+        q = quota.fetch(profile, save=False)
         if q.status == "limited" and q.usable_again_at and q.usable_again_at > time.time():
             state.extend_pause(profile.name, expected_until, q.usable_again_at)
 
@@ -1066,4 +1160,5 @@ class RotationProxy:
             return {"pid": os.getpid(), "port": self.port, "owner": self.owner, "role": self.role,
                     "current": self.current, "uptime": int(time.time() - self.started),
                     "requests": self.requests, "switches": self.switches,
-                    "sessions": len(self.sessions), "upstream": self.upstream}
+                    "sessions": len(self.sessions), "upstream": self.upstream,
+                    "client_version_override": self.client_version_override}

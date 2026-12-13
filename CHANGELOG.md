@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.4.9 — 2026-12-13
+
+- **Codex CLI `0.177.4` Alignment & Upgrade Safeguards (`__init__.py`, `codex.py`, `launch.py`, `doctor.py`, `auto_resume.py`)**:
+  - Updated `TESTED_CODEX_SERIES = "0.177."` with `COMPATIBLE_CODEX_SERIES = ("0.169.", "0.177.")` and `MIN_GPT63_ASTRA_VERSION = (0, 177, 1)` so `mycodex` works cleanly before and after upgrading `codex` from `0.169.0` to `0.177.4`.
+  - Added `0.177.4` CLI value flags (`--env`, `--startup-client-info`, `-o`, `--output-last-message`, `--output-schema`, `--thread-source`, `--cyber-access-program`, plus `app-server` `--ws-*` flags) to `launch._VALUE_FLAGS`.
+  - Added `codex.installed_version()` (honoring `MYCODEX_CODEX_BIN` and non-standalone binaries), numeric SQLite filename ordering in `codex._connect()` (`state_10.sqlite` > `state_5.sqlite`), bundle-aware `sandbox_status()`, and tuple-based `version.json` update checks in `doctor.py`.
+  - Recorded `codex_version` and `mycodex_version` in `state/remote-serve.json` so `mycodex remote start`, `status`, and `remote doctor` detect running-vs-installed binary skew across upgrades.
+- **GPT-6.3-Astra Remote-to-Mobile Relay Listing & Proxy Hardening (`proxy.py`, `model_cache.py`, `remote.py`, `remote_cmd.py`, `config.py`, `cli.py`, `helptext.py`)**:
+  - Added `Verdict("model")` in `proxy.classify()` so `model_not_found` / `model_not_in_accessible_catalog` rotates cleanly across eligible accounts without placing a 30-minute false `quota` pause on healthy accounts; tightened text heuristics and isolated `GET /models` from mutating `proxy.current` / `switches`.
+  - Decoupled `GET /models` from prompt quota pauses in `Handler._proxy()` (keeping `models_source` / paid profiles eligible for `/models` even while quota-paused), expanded `_is_paid_plan()` for all `0.177.4` paid `PlanType` values (`ent26`, `hc_consumption`, `law`, `finserv`, etc.) with `quota.cached`/`stored` priority, and fixed `RotationProxy.plan()` demotion of newly fetched `auth invalid` or weekly-limited primaries.
+  - Added opt-in floor `remote.client_version_override` (`--client-version <X.Y.Z|default>` on `remote start` / `remote-control`, rotating mode only) for legacy `0.169.0` hosts before CLI upgrade, automatically ignored once the installed CLI reaches `>=` the override.
+  - Added `Model catalogue` reporting to `remote status` and `remote doctor`, and eliminated the `_learn_reset` vs `auto_redeem` quota-cache race (`quota.fetch(..., save=False)`).
+- **Test Isolation & Audit Hardening (`config.py`, `accounts.py`, `auto_resume.py`, `tests/`)**:
+  - Resolved `paths.CONFIG_FILE` dynamically in `config.py` and expanded `Sandbox` in `tests/test_core.py` to isolate all `mycodex.paths` locations (preventing direct `unittest` runs from writing `config.json` or `systemd/mycodex-remote.service`).
+  - Acquired `auth._locked()` on `profile_add` / `profile_reauth` writes, added `http.client.HTTPException` handling in `quota.py` / `model_cache.py`, and refunded unhandled `auto_resume.execute_due()` attempts on mid-batch `AppServerClosedError`.
+  - Added [tests/test_codex_0177_and_astra.py](tests/test_codex_0177_and_astra.py); **229 isolated tests pass**.
+
 ## v0.4.8 — 2026-11-28
 
 - **Automatic Mobile Refresh on Project Create & Seed (`projects.py`, `remote_cmd.py`, `cli.py`)**:

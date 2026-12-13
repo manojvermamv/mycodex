@@ -120,6 +120,7 @@ def _request_models(creds: Any, ver: str, timeout: int) -> tuple[bytes, str | No
     headers = {
         "Authorization": f"Bearer {creds.access_token}",
         "User-Agent": f"codex_cli_rs/{ver} (Linux; {platform.machine() or 'unknown'}) mycodex/{__version__}",
+        "Version": ver,
         "Accept": "application/json",
     }
     if creds.account_id:
@@ -129,24 +130,26 @@ def _request_models(creds: Any, ver: str, timeout: int) -> tuple[bytes, str | No
         return resp.read(), resp.headers.get("ETag")
 
 
-def _fetch_envelope(profile: Profile, timeout: int = 10) -> tuple[bytes, dict[str, Any]]:
+def _fetch_envelope(profile: Profile, timeout: int = 10, client_version: str | None = None) -> tuple[bytes, dict[str, Any]]:
     """Fetch the latest model catalogue from backend and save a ModelsCacheEntry envelope."""
+    import http.client
     import urllib.error
     from . import auth, codex
 
-    ver = codex.version() or "0.169.0"
+    installed_ver = codex.version() or "0.169.0"
+    request_ver = client_version or installed_ver
     creds = auth.credentials(profile.home)
     try:
-        raw, etag = _request_models(creds, ver, timeout)
+        raw, etag = _request_models(creds, request_ver, timeout)
     except urllib.error.HTTPError as exc:
         if exc.code != 401:
             raise ModelCacheError(f"failed to fetch model catalogue (HTTP {exc.code})") from exc
         creds = auth.refresh(profile.home, stale=creds.access_token)
         try:
-            raw, etag = _request_models(creds, ver, timeout)
-        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as retry_exc:
+            raw, etag = _request_models(creds, request_ver, timeout)
+        except (urllib.error.HTTPError, urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as retry_exc:
             raise ModelCacheError("failed to fetch model catalogue after token refresh") from retry_exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
         raise ModelCacheError("failed to fetch model catalogue from backend") from exc
 
     try:
@@ -162,7 +165,7 @@ def _fetch_envelope(profile: Profile, timeout: int = 10) -> tuple[bytes, dict[st
     envelope = {
         "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         "etag": etag,
-        "client_version": ver,
+        "client_version": installed_ver,
         "identity": existing_identity,
         "models": parsed["models"],
     }
@@ -171,7 +174,7 @@ def _fetch_envelope(profile: Profile, timeout: int = 10) -> tuple[bytes, dict[st
     return encoded, envelope
 
 
-def sync(source: Profile, target: Profile, refresh: bool = False) -> bool:
+def sync(source: Profile, target: Profile, refresh: bool = False, client_version: str | None = None) -> bool:
     """Atomically copy SOURCE's valid cache into TARGET; return false for a no-op."""
     if source.name == target.name and not refresh:
         return False
@@ -184,12 +187,14 @@ def sync(source: Profile, target: Profile, refresh: bool = False) -> bool:
     source_cache = source.home / CACHE_FILE
     if refresh or not source_cache.exists():
         try:
-            snapshot, source_obj = _fetch_envelope(source)
-        except Exception:
+            snapshot, source_obj = _fetch_envelope(source, client_version=client_version)
+        except Exception as exc:
             if source_cache.exists():
                 snapshot, source_obj = _read_cache(source_cache)
+            elif isinstance(exc, ModelCacheError):
+                raise
             else:
-                raise ModelCacheError("the selected profile has no readable valid model cache")
+                raise ModelCacheError("the selected profile has no readable valid model cache") from exc
     else:
         snapshot, source_obj = _read_cache(source_cache)
 

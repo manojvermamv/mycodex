@@ -37,7 +37,7 @@ You need:
 
 - a Linux host with a systemd user instance (Debian 13 tested);
 - Python 3.10 or newer (`python3 --version`);
-- the official [Codex CLI](https://developers.openai.com/codex/cli) 0.169.x;
+- the official [Codex CLI](https://developers.openai.com/codex/cli) 0.169.x or 0.177.x (`0.177.1+` for native GPT-6.3-Astra);
 - one or more ChatGPT accounts with Codex access.
 
 Install Codex if it is missing:
@@ -110,9 +110,8 @@ mycodex profile list
 mycodex quota
 ```
 
-`ROTATION READY` shows which accounts can take requests right now.
-For one account use `mycodex quota work`; global `--profile work` currently does not
-restrict ordinary quota inspection.
+`CAN SWITCH TO` shows which accounts can take requests right now.
+For one account use `mycodex quota work` or `mycodex --profile work quota`.
 
 ## 5. Launch Codex
 

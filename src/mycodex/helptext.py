@@ -99,6 +99,7 @@ START_OPTIONS = [
     ("--cwd DIR", "Starting folder for new phone conversations; default is the saved folder or your home."),
     ("--sandbox MODE", "Default remote-control sandbox policy: read-only, workspace-write, danger-full-access, or default."),
     ("--approval POLICY", "Default remote-control approval policy: untrusted, on-request, never, or default."),
+    ("--client-version VER", "Optional upstream client_version override for rotating /models & /responses (X.Y.Z, or default to clear)."),
     ("--force", "Stop conflicting phone servers. Can interrupt their work."),
     ("--no-wait", "Return after starting the service, without waiting for connection confirmation."),
 ]

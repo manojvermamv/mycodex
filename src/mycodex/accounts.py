@@ -211,7 +211,8 @@ def profile_add(name: str | None, browser: bool) -> int:
             return code or 1
         for existing in profiles.all(cfg):
             if _same_account(who, profiles.identity(existing.home)) and (not name or name == existing.name):
-                auth.write(existing.home, auth.read(pending) or {})
+                with auth._locked(existing.home):
+                    auth.write(existing.home, auth.read(pending) or {})
                 state.unblock(existing.name)
                 ui.success(f"{who.get('email')} is already profile {existing.name}; its login was renewed")
                 return 0
@@ -246,7 +247,8 @@ def profile_reauth(name: str, browser: bool) -> int:
             ui.error(f"you logged in as {after.get('email')}, but {profile.name} belongs to {before.get('email')}; "
                      "nothing changed", [f"mycodex profile add            # add {after.get('email')} as a new profile"])
             return 1
-        auth.write(profile.home, auth.read(pending) or {})
+        with auth._locked(profile.home):
+            auth.write(profile.home, auth.read(pending) or {})
     finally:
         profiles.discard(pending)
     state.unblock(profile.name)

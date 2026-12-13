@@ -274,6 +274,7 @@ def _remote_start_parser(command: str) -> Parser:
     p.add_argument("--cwd")
     p.add_argument("--sandbox")
     p.add_argument("--approval")
+    p.add_argument("--client-version")
     p.add_argument("--force", action="store_true")
     p.add_argument("--no-wait", action="store_true")
     return p
@@ -287,11 +288,11 @@ def cmd_remote_control(args: list[str], g: Globals) -> int:
     profile = ns.profile or g.profile
     if ns.foreground:
         if (ns.cwd is not None or ns.failover is not None or ns.force or ns.no_wait
-                or ns.sandbox is not None or ns.approval is not None):
+                or ns.sandbox is not None or ns.approval is not None or ns.client_version is not None):
             p.error("With --foreground, use only --profile, --rotating, or --pinned. Remove --foreground to use service options.")
         return remote_cmd.foreground(profile, ns.mode)
     return remote_cmd.start(profile, ns.mode, ns.cwd, ns.failover, ns.force, not ns.no_wait,
-                            sandbox=ns.sandbox, approval=ns.approval)
+                            sandbox=ns.sandbox, approval=ns.approval, client_version=ns.client_version)
 
 
 def cmd_remote(args: list[str], g: Globals) -> int:
@@ -305,7 +306,7 @@ def cmd_remote(args: list[str], g: Globals) -> int:
     if sub == "start":
         ns = _remote_start_parser("remote start").parse(rest)
         return remote_cmd.start(ns.profile or g.profile, ns.mode, ns.cwd, ns.failover, ns.force, not ns.no_wait,
-                                sandbox=ns.sandbox, approval=ns.approval)
+                                sandbox=ns.sandbox, approval=ns.approval, client_version=ns.client_version)
     if sub == "models":
         action = rest[0] if rest and not rest[0].startswith("-") else ""
         if action == "share":

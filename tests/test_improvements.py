@@ -1122,7 +1122,7 @@ class ModelCacheShareTest(unittest.TestCase):
         body = b'{"error":{"type":"invalid_request_error","code":"model_not_found","message":"The \'gpt-6.2-astra\' model is not supported."}}'
         verdict = proxy.classify(400, body)
         self.assertTrue(verdict.rotates)
-        self.assertEqual(verdict.kind, "quota")
+        self.assertEqual(verdict.kind, "model")
         self.assertIn("gpt-6.2-astra", verdict.message)
 
     def test_seed_passes_thread_source_user(self):

@@ -77,10 +77,11 @@ provide an atomic cross-client lock.
 
 ```bash
 mycodex remote status
-mycodex remote doctor                # check relay, mobile visibility, bwrap, trust, and logs
+mycodex remote doctor                # check relay, mobile visibility, model catalogue, bwrap, trust, and logs
 mycodex remote pair
 mycodex remote clients
 mycodex remote models share work     # share available models; keep each thread's model choice
+mycodex remote start --client-version 0.177.4  # optional pre-upgrade floor for GPT-6.3-Astra in rotating mode
 mycodex remote logs -n 40
 mycodex status --no-quota
 mycodex processes

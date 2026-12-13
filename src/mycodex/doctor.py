@@ -10,8 +10,8 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import (TESTED_CODEX_SERIES, codex, config, fmt, migrate, paths, procs, profiles, proxy, quota, remote,
-               remote_cmd, state, threads, ui)
+from . import (COMPATIBLE_CODEX_SERIES, MIN_GPT63_ASTRA_VERSION, codex, config, fmt, migrate,
+               paths, procs, profiles, proxy, quota, remote, remote_cmd, state, threads, ui)
 from . import maintenance
 
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
@@ -45,12 +45,29 @@ def run(fix: bool = False, assume_yes: bool = False, as_json: bool = False) -> i
     if not codex_version:
         report.add("codex", FAIL, "official codex CLI not found on PATH or ~/.local/bin")
     else:
-        tested = codex_version.startswith(TESTED_CODEX_SERIES)
+        tested = codex_version.startswith(COMPATIBLE_CODEX_SERIES)
         latest = (pkg.get("update_check") or {}).get("latest_version")
+        parsed_ver = codex.version_tuple(codex_version)
+        latest_tuple = codex.version_tuple(latest) if isinstance(latest, str) else None
+        update_note = (f"; update {latest} available"
+                       if latest and latest_tuple and parsed_ver and latest_tuple > parsed_ver else "")
+        override_ver = cfg["remote"].get("client_version_override")
+        override_tuple = codex.version_tuple(override_ver) if override_ver else None
+        effective_cv = remote.effective_client_version_override(cfg, installed_ver=codex_version)
+        effective_tuple = codex.version_tuple(effective_cv) if effective_cv else parsed_ver
+        astra_note = ("; upgrade codex to 0.177.1+ for native GPT-6.3-Astra"
+                      if parsed_ver and parsed_ver < MIN_GPT63_ASTRA_VERSION
+                      and (not effective_tuple or effective_tuple < MIN_GPT63_ASTRA_VERSION) else "")
+        series_label = " / ".join(f"{s}x" for s in COMPATIBLE_CODEX_SERIES)
         report.add("codex", OK if tested else WARN,
                    f"{codex_version} at {pkg.get('binary', '?')}"
-                   + ("" if tested else f" (mycodex verified with {TESTED_CODEX_SERIES}x)")
-                   + (f"; update {latest} available" if latest and latest != codex_version else ""))
+                   + ("" if tested else f" (mycodex verified with {series_label})")
+                   + update_note
+                   + astra_note)
+        if override_ver and parsed_ver and override_tuple and parsed_ver >= override_tuple:
+            report.add("client version override", WARN,
+                       f"remote.client_version_override={override_ver} is <= installed codex {codex_version} "
+                       "(ignored; clear with `mycodex remote start --client-version default`)")
 
     # -- mycodex's own files: everything in MYCODEX_HOME, only links outside --------------
     outside = []
