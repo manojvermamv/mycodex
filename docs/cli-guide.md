@@ -1,7 +1,7 @@
 # Command and option guide
 
 Use this guide to choose a command and understand every mycodex option.
-This guide targets mycodex v0.4.9; see the [changelog](../CHANGELOG.md) and
+This guide targets mycodex v0.4.10; see the [changelog](../CHANGELOG.md) and
 [everyday commands](cheatsheet.md).
 
 Command names and flags stay compatible. A saved account is called a **profile**
@@ -111,7 +111,7 @@ mycodex profile use NAME
 
 ## profile add
 
-Sign in and save an account. By default, open the printed link on any device.
+Sign in and save an account, or renew an existing one. By default, open the printed link on any device.
 
 ```text
 mycodex profile add [NAME] [--browser]
@@ -119,7 +119,7 @@ mycodex profile add [NAME] [--browser]
 
 | Parameter | Meaning |
 |---|---|
-| `NAME` | Optional name for the saved account; otherwise use its email. |
+| `NAME` | Optional name for the saved account; otherwise use its email. If NAME already exists, renew it in place. |
 | `--browser` | Use browser sign-in instead of the link-and-code sign-in. |
 | `-h, --help` | Show instructions without needing required values. |
 

@@ -21,8 +21,9 @@ mycodex exec "Review this repository"
 ```bash
 mycodex profile list
 mycodex profile list --no-quota       # saved facts; skip online usage checks
-mycodex profile add work             # sign in and save an account
+mycodex profile add work             # sign in and save an account (or renew existing work)
 mycodex profile reauth work          # repair an expired or damaged login
+mycodex --profile work login         # alias for profile reauth work (--browser on desktops)
 mycodex profile alias work daily     # create an account shortcut
 mycodex quota                        # all accounts unless selected with --profile
 mycodex --profile work quota

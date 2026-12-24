@@ -260,5 +260,5 @@ The remaining deferred service lifecycle note (R06) is tracked in [mycodex-audit
 
 These project/conversation commands ship in [v0.3.0](../CHANGELOG.md). The
 [everyday commands](cheatsheet.md) provide short examples, and `tools/run_tests.py` runs
-the isolated suite (currently **229** tests). Publication does not reload active sessions;
+the isolated suite (currently **235** tests). Publication does not reload active sessions;
 remaining edge cases and audit history are documented in [mycodex-audit-report.md](mycodex-audit-report.md).

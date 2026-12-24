@@ -323,7 +323,16 @@ def status(as_json: bool = False) -> int:
         paused = state.blocks(max_age=0)
         ready = [f"{p.name} ({fmt.windows(quotas[p.name])})" for p in pool
                  if quotas[p.name].eligible and p.name not in paused]
-        fields.append(("Rotation pool", ", ".join(ready) or "no ready account — turns fail until a reset"))
+        needs_reauth = [p.name for p in pool
+                        if quotas[p.name].status == "auth invalid"
+                        or (p.name in paused and paused[p.name][1].startswith("auth:"))]
+        if needs_reauth:
+            reauth_note = (f"sign in again: {', '.join(needs_reauth)} "
+                           f"({'; '.join(f'mycodex profile reauth {n}' for n in needs_reauth)})")
+            pool_text = f"{', '.join(ready)}; {reauth_note}" if ready else f"no ready account — {reauth_note}"
+        else:
+            pool_text = ", ".join(ready) or "no ready account — turns fail until a reset"
+        fields.append(("Rotation pool", pool_text))
     sb = codex.sandbox_status()
     sb_detail = f"sandbox={cfg.get('sandbox') or 'default'}, approval={cfg.get('approval') or 'default'}; {sb['summary']}"
     relay_profile = profiles.get(cfg.get("profile"), config.load()) if cfg.get("profile") else None

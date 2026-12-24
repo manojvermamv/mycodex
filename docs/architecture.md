@@ -222,8 +222,16 @@ Access tokens live about ten days and Codex refreshes its own account after eigh
 proxy refreshes mostly for accounts no Codex process runs as. A refresh failure that
 cannot be retried (`refresh_token_expired`, `refresh_token_reused`, `invalid_grant`, 401)
 pauses the account for an hour and asks for `mycodex profile reauth`.
-The lock coordinates mycodex refreshers only. Official Codex token writers and
-login/reauth installation do not acquire it, leaving a shared-account refresh race.
+The lock coordinates mycodex refreshers and `profile add`/`profile reauth` credential
+writes. Official Codex token writers do not acquire it, so a shared-account refresh race
+with an external Codex process remains possible.
+`state.unblock()` also drops stale cached `quota.status == "auth invalid"` snapshots while
+keeping valid `ready`/`limited` snapshots, and both `profile add` renewal and
+`profile reauth` run a live `quota.fetch(timeout=10)` afterward. When every tried account
+fails and the proxy returns a JSON `quota` error while another pool account failed auth or
+holds an `auth:` block, `Handler._send_failure()` logs `auth_failed=...` and appends a
+concise `mycodex profile reauth <NAME>` hint to `error.message` / `detail` without altering
+HTTP status, `resets_at`, or non-JSON/SSE responses.
 
 ### Shared state, logs and safety
 
@@ -450,7 +458,7 @@ end-to-end proxy run against a local fake backend: a usage limit moves the reque
 next account, a failure inside the stream before output does too, a 401 refreshes once,
 exhausted accounts return the earliest reset, active turn-state bindings retain affinity,
 completed tokens keep issuer filtering, and WebSocket upgrades get 426.
-The suite contains 229 isolated tests across 7 files (`test_core.py`, `test_improvements.py`,
+The suite contains 235 isolated tests across 7 files (`test_core.py`, `test_improvements.py`,
 `test_codex_0169_audit.py`, `test_auto_resume.py`, `test_remote_enhancements.py`,
 `test_validation_and_help.py`, and `test_codex_0177_and_astra.py`). New regressions cover reset-due priority restoration, active
 response affinity and overlapping ownership, completed-header recovery, no-order quota

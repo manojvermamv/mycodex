@@ -179,6 +179,28 @@ def classify(status: int | None, body: bytes) -> Verdict:
     return Verdict("other", message)
 
 
+def _annotate_auth_hint(body: bytes, auth_names: list[str]) -> bytes:
+    """Append a concise re-login hint to a JSON quota error without altering status or resets_at."""
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, TypeError):
+        return body
+    if not isinstance(payload, dict):
+        return body
+    names = ", ".join(auth_names)
+    cmds = "; ".join(f"mycodex profile reauth {n}" for n in auth_names)
+    noun = "account" if len(auth_names) == 1 else "accounts"
+    hint = f" Backup {noun} {names} could not be used (sign-in expired/revoked). Run: {cmds}"
+    error = payload.get("error")
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        error["message"] = error["message"].rstrip() + hint
+    elif isinstance(payload.get("detail"), str):
+        payload["detail"] = payload["detail"].rstrip() + hint
+    else:
+        return body
+    return json.dumps(payload).encode("utf-8")
+
+
 def scan_events(buffer: bytes) -> tuple[str, Verdict | None]:
     """Look at the complete SSE events in `buffer`.
 
@@ -783,9 +805,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             chosen = min(quota_failures, key=lambda f: f.verdict.resets_at or float("inf"))
         else:
             chosen = failures[-1]
+        pool_names = {p.name for p in proxy.pool()[0]}
+        auth_names = list(dict.fromkeys(
+            [f.profile for f in failures if f.verdict.kind == "auth"]
+            + [name for name, (_, reason) in state.blocks(max_age=0).items()
+               if name in pool_names and name != chosen.profile and reason.startswith("auth:")]
+        ))
+        body = (_annotate_auth_hint(chosen.body, auth_names)
+                if chosen.verdict.kind == "quota" and auth_names else chosen.body)
+        extra = {"auth_failed": ",".join(auth_names)} if auth_names else {}
         proxy.log.write("exhausted", tried=",".join(f.profile for f in failures), returned=chosen.verdict.kind,
-                        status=chosen.status)
-        self._send_buffered(chosen.status, chosen.reason, chosen.headers, chosen.body)
+                        status=chosen.status, **extra)
+        self._send_buffered(chosen.status, chosen.reason, chosen.headers, body)
 
     def _local(self, status: int, payload: dict[str, Any], close: bool = False) -> None:
         body = json.dumps(payload).encode()

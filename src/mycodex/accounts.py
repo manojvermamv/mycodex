@@ -194,27 +194,37 @@ def _same_account(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return bool(a.get("email")) and a.get("email") == b.get("email")
 
 
+def _finish_login(profile: Profile) -> None:
+    state.unblock(profile.name)
+    q = quota.fetch(profile, timeout=10)
+    if q.ok:
+        ui.info(f"Usage check: {fmt.status_label(q.status)} ({fmt.windows(q)})")
+    else:
+        detail = f" ({q.error})" if q.error else ""
+        ui.warn(f"Usage check: {fmt.status_label(q.status)}{detail}")
+
+
 def profile_add(name: str | None, browser: bool) -> int:
     cfg = config.load()
     if name and not profiles.valid_name(name):
         ui.error(f"'{name}' is not a valid profile name (letters, digits, . _ @ + -)")
         return 2
     if name and name in profiles.names(cfg):
-        ui.error(f"profile '{name}' already exists", [f"mycodex profile reauth {name}"])
-        return 1
+        return profile_reauth(name, browser)
     pending = profiles.new_pending()
     try:
         code = _codex_login(pending, browser)
         who = profiles.identity(pending)
         if code != 0 or not who.get("present") or who.get("corrupt"):
-            ui.error("login did not finish; nothing was added")
+            hints = ["retry with --browser if signing in on a desktop"] if code not in (0, 130) and not browser else []
+            ui.error("login did not finish; nothing was added", hints)
             return code or 1
         for existing in profiles.all(cfg):
             if _same_account(who, profiles.identity(existing.home)) and (not name or name == existing.name):
                 with auth._locked(existing.home):
                     auth.write(existing.home, auth.read(pending) or {})
-                state.unblock(existing.name)
                 ui.success(f"{who.get('email')} is already profile {existing.name}; its login was renewed")
+                _finish_login(existing)
                 return 0
         target = name or profiles.slug(who.get("email") or "account")
         base, suffix = target, 2
@@ -241,7 +251,8 @@ def profile_reauth(name: str, browser: bool) -> int:
         code = _codex_login(pending, browser)
         after = profiles.identity(pending)
         if code != 0 or not after.get("present") or after.get("corrupt"):
-            ui.error("login did not finish; the existing login was left unchanged")
+            hints = ["retry with --browser if signing in on a desktop"] if code not in (0, 130) and not browser else []
+            ui.error("login did not finish; the existing login was left unchanged", hints)
             return code or 1
         if before.get("present") and not before.get("corrupt") and not _same_account(before, after):
             ui.error(f"you logged in as {after.get('email')}, but {profile.name} belongs to {before.get('email')}; "
@@ -251,8 +262,8 @@ def profile_reauth(name: str, browser: bool) -> int:
             auth.write(profile.home, auth.read(pending) or {})
     finally:
         profiles.discard(pending)
-    state.unblock(profile.name)
     ui.success(f"{profile.name} is logged in again ({after.get('email')})")
+    _finish_login(profile)
     return 0
 
 

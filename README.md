@@ -315,16 +315,19 @@ mycodex profile list [--json] [--no-quota]       # plan, status, quota, rotation
 mycodex profile show NAME [--json]               # identity, plan expiry, token, quota, sharing, paths
 mycodex profile current                          # the active account
 mycodex profile use NAME                         # make NAME the active account
-mycodex profile add [NAME] [--browser]           # log in a new account (device code by default)
+mycodex profile add [NAME] [--browser]           # log in a new account, or renew an existing NAME (device code by default)
 mycodex profile reauth NAME [--browser]          # log in again after a token expires or is revoked
+mycodex --profile NAME login [--browser]         # alias for profile reauth NAME
 mycodex profile remove NAME [--yes] [--keep-home] [--force]
 mycodex profile alias NAME SHORT                 # use SHORT anywhere an account is expected
 mycodex profile alias SHORT --remove
 ```
 
 `profile add` runs the official `codex login` in a fresh account home and names the
-profile after the account email. Logging in to an account that already has a profile just
-renews that profile's login. `profile reauth` refuses a login for a different account.
+profile after the account email. Logging in to an account that already has a profile (or
+passing an existing `NAME`) renews that profile's login in place, clears any stale
+`auth invalid` cache, and checks live usage immediately. `profile reauth` refuses a login
+for a different account. On a desktop, pass `--browser` if device-code login fails.
 `profile remove` confirms first, stops the account's Codex daemon (and the phone service if `--force` is given on the relay), attempts logout, and deletes its home.
 `--keep-home` moves the home aside **with its credentials retained**, without logout.
 It refuses to remove the running relay without `--force`, and aborts safely if stopping the service fails.
@@ -729,6 +732,6 @@ identity/pairing and project threads, and preserved independent Codex processes.
 
 The model catalogue routing decoupling, live backend fetching, plan-tier ranking, and
 **GPT-6.2 model family** support in **v0.4.3** were deployed at **2026-11-17 19:31:05 UTC**;
-**v0.4.9** (Codex CLI `0.177.4` alignment, **GPT-6.3-Astra** remote-to-mobile relay listing & `Verdict("model")` failover, upgrade skew detection, test `Sandbox` isolation, and **229** isolated tests) builds on **v0.4.8** (auto-refresh on project create/seed, `remote doctor`, sandbox/approval/trust flags) and the verified **v0.4.6** / **v0.4.7** `codex 0.169.0` work documented in [CHANGELOG.md](CHANGELOG.md)
+**v0.4.10** (graceful auth-invalid recovery: clearing stale `auth invalid` cache on unblock/reauth, live post-login usage check, `profile add <existing>` / `--profile NAME login` reauth routing, `--browser` hint on device-code failure, proxy JSON `auth_failed` backup hints, `remote status` reauth visibility, and **235** isolated tests) builds on **v0.4.9** (Codex CLI `0.177.4` alignment, **GPT-6.3-Astra** remote-to-mobile relay listing & `Verdict("model")` failover, upgrade skew detection, test `Sandbox` isolation), **v0.4.8** (auto-refresh on project create/seed, `remote doctor`, sandbox/approval/trust flags), and the verified **v0.4.6** / **v0.4.7** `codex 0.169.0` work documented in [CHANGELOG.md](CHANGELOG.md)
 and [docs/mycodex-audit-report.md](docs/mycodex-audit-report.md). Personal host notes, runtime state,
 credentials, and temporary recovery scripts are excluded from the public repository and archives.

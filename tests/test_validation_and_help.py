@@ -10,7 +10,7 @@ from unittest import mock
 
 from test_core import PLUS, Sandbox, jwt, write_auth
 from test_improvements import RPC
-from mycodex import accounts, appserver, auth, cli, config, helptext, paths, profiles, quota, redemption, state, validation
+from mycodex import accounts, appserver, auth, cli, config, helptext, paths, profiles, proxy, quota, redemption, remote, remote_cmd, state, validation
 
 
 class QuotaValidationTest(unittest.TestCase):
@@ -120,7 +120,12 @@ class FileValidationTest(unittest.TestCase):
         pending = self.box.shared / '.replacement-login'
         write_auth(pending, 'a', 'work@example.com')
         cfg = config._merge(config.DEFAULTS, {'active': 'work'})
-        with mock.patch.object(config, 'load', return_value=cfg), mock.patch.object(profiles, 'new_pending', return_value=pending), mock.patch.object(accounts, '_codex_login', return_value=0), contextlib.redirect_stdout(io.StringIO()):
+        ready_q = quota.Quota('work', True, 'ready', windows=[quota.Window('5h', 18000, 10, int(time.time()) + 3600)])
+        with mock.patch.object(config, 'load', return_value=cfg), \
+             mock.patch.object(profiles, 'new_pending', return_value=pending), \
+             mock.patch.object(accounts, '_codex_login', return_value=0), \
+             mock.patch.object(quota, 'fetch', return_value=ready_q), \
+             contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(accounts.profile_reauth('work', False), 0)
         self.assertEqual(auth.claims(home)['email'], 'work@example.com')
 
@@ -300,3 +305,144 @@ class FriendlyCLITest(unittest.TestCase):
         self.assertIn(description, out.getvalue())
         self.assertIn('## remote models share', helptext.markdown())
         self.assertIn(description, helptext.markdown())
+
+
+class LoginAndAuthUxTest(unittest.TestCase):
+    def setUp(self):
+        self.box = Sandbox()
+
+    def tearDown(self):
+        self.box.close()
+
+    def test_unblock_clears_only_auth_invalid_quota_cache(self):
+        state.block('auth-acct', int(time.time()) + 300, 'auth: revoked')
+        state.save_quota('auth-acct', quota.to_dict(quota.Quota('auth-acct', False, 'auth invalid', error='revoked')))
+        state.unblock('auth-acct')
+        self.assertIsNone(quota.cached('auth-acct'))
+        self.assertNotIn('auth-acct', state.blocks(max_age=0))
+
+        state.block('lim-acct', int(time.time()) + 300, 'quota: exhausted')
+        state.save_quota('lim-acct', quota.to_dict(quota.Quota('lim-acct', True, 'limited')))
+        state.unblock('lim-acct')
+        self.assertEqual(quota.cached('lim-acct').status, 'limited')
+
+    def test_profile_add_existing_and_renewal_reauth_and_check_quota(self):
+        home = self.box.home('work')
+        write_auth(home, 'acct-work', 'work@example.com')
+        pending = self.box.shared / '.pending-login'
+        write_auth(pending, 'acct-work', 'work@example.com')
+        cfg = config._merge(config.DEFAULTS, {'active': 'work'})
+        state.block('work', int(time.time()) + 300, 'auth: revoked')
+        state.save_quota('work', quota.to_dict(quota.Quota('work', False, 'auth invalid', error='revoked')))
+        ready = quota.Quota('work', True, 'ready', windows=[quota.Window('5h', 18000, 10, int(time.time()) + 3600)])
+
+        with mock.patch.object(config, 'load', return_value=cfg), \
+             mock.patch.object(profiles, 'new_pending', return_value=pending), \
+             mock.patch.object(accounts, '_codex_login', return_value=0), \
+             mock.patch.object(quota, 'fetch', return_value=ready) as fetch, \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(accounts.profile_add('work', False), 0)
+        fetch.assert_called_once()
+        self.assertNotIn('work', state.blocks(max_age=0))
+        self.assertIsNone(quota.cached('work'))
+
+        write_auth(pending, 'acct-work', 'work@example.com')
+        with mock.patch.object(config, 'load', return_value=cfg), \
+             mock.patch.object(profiles, 'new_pending', return_value=pending), \
+             mock.patch.object(accounts, '_codex_login', return_value=0), \
+             mock.patch.object(quota, 'fetch', return_value=ready) as fetch, \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(accounts.profile_add(None, False), 0)
+        fetch.assert_called_once()
+
+    def test_device_login_failure_suggests_browser_flag(self):
+        cfg = config._merge(config.DEFAULTS, {'active': 'work'})
+        pending = self.box.shared / '.failed-login'
+        pending.mkdir(parents=True)
+        err = io.StringIO()
+        with mock.patch.object(config, 'load', return_value=cfg), \
+             mock.patch.object(profiles, 'new_pending', return_value=pending), \
+             mock.patch.object(accounts, '_codex_login', return_value=1), \
+             contextlib.redirect_stderr(err):
+            self.assertEqual(accounts.profile_add(None, False), 1)
+        self.assertIn('--browser', err.getvalue())
+
+        err = io.StringIO()
+        with mock.patch.object(config, 'load', return_value=cfg), \
+             mock.patch.object(profiles, 'new_pending', return_value=pending), \
+             mock.patch.object(accounts, '_codex_login', return_value=130), \
+             contextlib.redirect_stderr(err):
+            self.assertEqual(accounts.profile_add(None, False), 130)
+        self.assertNotIn('--browser', err.getvalue())
+
+    def test_profile_login_routes_to_reauth_and_blocks_bare_login_logout(self):
+        with mock.patch.object(accounts, 'profile_reauth', return_value=0) as reauth:
+            self.assertEqual(cli.main(['--profile', 'work', 'login']), 0)
+            self.assertEqual(cli.main(['--profile', 'work', 'login', '--browser']), 0)
+        self.assertEqual(reauth.call_args_list, [mock.call('work', False), mock.call('work', True)])
+
+        for argv in (['login'], ['logout'], ['--profile', 'work', 'logout']):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(argv), 2)
+
+    def test_annotate_auth_hint_and_send_failure(self):
+        soon = int(time.time()) + 600
+        raw = json.dumps({'error': {'message': 'usage limit hit', 'resets_at': soon}}).encode()
+        out = json.loads(proxy._annotate_auth_hint(raw, ['acct-a']))
+        self.assertEqual(out['error']['resets_at'], soon)
+        self.assertIn('acct-a', out['error']['message'])
+        self.assertIn('mycodex profile reauth acct-a', out['error']['message'])
+
+        detail_raw = json.dumps({'detail': 'limit reached'}).encode()
+        detail_out = json.loads(proxy._annotate_auth_hint(detail_raw, ['acct-a']))
+        self.assertIn('mycodex profile reauth acct-a', detail_out['detail'])
+
+        sse = b'data: {"type":"response.failed"}\n\n'
+        self.assertEqual(proxy._annotate_auth_hint(sse, ['acct-a']), sse)
+
+        write_auth(self.box.home('a'), 'tok-a', 'a@example.com')
+        write_auth(self.box.home('b'), 'tok-b', 'b@example.com')
+        config.save(config._merge(config.DEFAULTS, {'active': 'a'}))
+        state.block('a', int(time.time()) + 300, 'auth: revoked')
+        sent = {}
+        fake_proxy = mock.Mock()
+        fake_proxy.pool.return_value = ([profiles.Profile('a', self.box.home('a')), profiles.Profile('b', self.box.home('b'))], config.load())
+        handler = proxy.Handler.__new__(proxy.Handler)
+        handler.server = mock.Mock(proxy=fake_proxy)
+        handler._send_buffered = lambda status, reason, headers, body: sent.update(status=status, body=body)
+        failure = proxy.Failure(proxy.Verdict('quota', 'usage limit hit', soon), 429, 'Too Many Requests',
+                                [('Content-Type', 'application/json')], raw, 'b')
+        handler._send_failure([failure])
+        self.assertEqual(sent['status'], 429)
+        payload = json.loads(sent['body'])
+        self.assertEqual(payload['error']['resets_at'], soon)
+        self.assertIn('mycodex profile reauth a', payload['error']['message'])
+        fake_proxy.log.write.assert_called_once()
+        self.assertEqual(fake_proxy.log.write.call_args.kwargs['auth_failed'], 'a')
+
+    def test_remote_status_surfaces_auth_invalid_accounts(self):
+        write_auth(self.box.home('a'), 'tok-a', 'a@example.com')
+        write_auth(self.box.home('b'), 'tok-b', 'b@example.com')
+        cfg = config._merge(config.DEFAULTS, {'active': 'a', 'remote': {'mode': 'rotating', 'profile': 'b', 'cwd': str(self.box.shared)}})
+        config.save(cfg)
+        q_auth = quota.Quota('a', False, 'auth invalid', error='revoked')
+        q_lim = quota.Quota('b', True, 'limited', windows=[quota.Window('7d', 604800, 100, int(time.time()) + 3600)])
+        q_ok = quota.Quota('b', True, 'ready', windows=[quota.Window('5h', 18000, 10, int(time.time()) + 3600)])
+        status_data = {
+            'service': {'ActiveState': 'active', 'SubState': 'running', 'LoadState': 'loaded', 'UnitFileState': 'enabled', 'NRestarts': '0'},
+            'serve_state': {'proxy_port': 12345, 'profile': 'b'},
+            'config': cfg['remote'],
+            'servers': [],
+        }
+        for b_quota, expect in ((q_lim, 'no ready account — sign in again: a'), (q_ok, 'b (5h 90%); sign in again: a')):
+            out = io.StringIO()
+            with mock.patch.object(remote_cmd, 'collect', return_value=status_data), \
+                 mock.patch.object(proxy, 'health', return_value={'current': 'b', 'requests': 1, 'switches': 0}), \
+                 mock.patch.object(quota, 'fetch_all', return_value={'a': q_auth, 'b': b_quota}), \
+                 mock.patch.object(remote_cmd.codex, 'sandbox_status', return_value={'summary': 'ok'}), \
+                 mock.patch.object(remote_cmd.codex, 'model_cache_summary', return_value={}), \
+                 mock.patch.object(remote_cmd.codex, 'installed_version', return_value=None), \
+                 contextlib.redirect_stdout(out):
+                self.assertEqual(remote_cmd.status(False), 0)
+            self.assertIn(expect, out.getvalue())
+            self.assertIn('mycodex profile reauth a', out.getvalue())

@@ -530,9 +530,12 @@ def main(argv: list[str] | None = None) -> int:
                      [f"mycodex help {command}"])
             return 2
     if command in ("login", "logout"):
+        if command == "login" and g.profile and len(args) <= 1 and all(a == "--browser" for a in args):
+            return cmd_profile(["reauth", g.profile, *args], g)
         ui.error(f"`{command}` is managed per profile by mycodex",
                  ["mycodex profile add            # log in a new account",
                   "mycodex profile reauth <NAME>  # log an existing account in again",
+                  "mycodex --profile <NAME> login # same as profile reauth <NAME>",
                   "mycodex profile remove <NAME>  # sign an account out and delete it",
                   f"mycodex -- {command} ...       # raw codex {command} inside the active profile"])
         return 2

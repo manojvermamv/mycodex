@@ -112,6 +112,8 @@ def unblock(name: str) -> None:
         entry = _entry(data, name)
         for key in ("blocked_until", "blocked_reason", "blocked_at"):
             entry.pop(key, None)
+        if isinstance(entry.get("quota"), dict) and entry["quota"].get("status") == "auth invalid":
+            entry.pop("quota", None)
 
 
 def blocks(max_age: float = 2.0) -> dict[str, tuple[int, str]]:

@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.10 — 2026-12-24
+
+- **Clearer Auth & Login Recovery UX (`state.py`, `accounts.py`, `cli.py`, `helptext.py`)**:
+  - `state.unblock(name)` now clears stale cached `quota.status == "auth invalid"` entries (while preserving normal `ready`/`limited` quota snapshots), so a freshly re-authenticated account is immediately eligible for `GET /models` and new turns instead of waiting for cache expiry.
+  - Added post-login `_finish_login(profile)` helper called by both `profile add` renewal and `profile reauth` to unblock the account, run a live `quota.fetch(timeout=10)`, and print immediate readiness or quota status.
+  - `mycodex profile add <existing>` now delegates to `profile reauth <existing>` (preserving `_same_account()` protection), and `mycodex --profile <NAME> login [--browser]` routes to `profile reauth <NAME>` while bare `mycodex login` and all `logout` commands stay blocked.
+  - Device-code login failures (`code not in (0, 130)` without `--browser`) now suggest retrying with `--browser` on desktops.
+- **Auth-Invalid Backup Visibility (`proxy.py`, `remote_cmd.py`)**:
+  - Added `_annotate_auth_hint()` in `proxy.py`; when `Handler._send_failure()` returns a JSON `quota` failure while another pool account failed auth or holds an active `auth:` block, it logs `auth_failed=...` and appends a concise `mycodex profile reauth <NAME>` hint to `error.message` / `detail` (preserving HTTP status, `resets_at`, and leaving non-JSON/SSE responses untouched).
+  - Updated `mycodex remote status` `Rotation pool` output to surface `sign in again: <name> (mycodex profile reauth <name>)` both when no account is ready and when another account is serving.
+- **Tests & Docs**:
+  - Added `LoginAndAuthUxTest` in [tests/test_validation_and_help.py](tests/test_validation_and_help.py); **235 isolated tests pass**.
+  - Updated `README.md`, `QUICKSTART.md`, `docs/cli-guide.md`, `docs/architecture.md`, `docs/cheatsheet.md`, and `docs/projects-and-threads.md`.
+
 ## v0.4.9 — 2026-12-13
 
 - **Codex CLI `0.177.4` Alignment & Upgrade Safeguards (`__init__.py`, `codex.py`, `launch.py`, `doctor.py`, `auto_resume.py`)**:

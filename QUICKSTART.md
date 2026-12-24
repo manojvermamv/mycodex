@@ -81,7 +81,10 @@ mycodex profile add
 ```
 
 Repeat for every account. Profiles are named after the account email
-(`you_example.com`); pass a name to choose your own (`mycodex profile add work`). Each login
+(`you_example.com`); pass a name to choose your own (`mycodex profile add work`). Passing
+an existing name renews that profile's login in place, clears any stale `auth invalid`
+cache, and runs a quick usage check (`mycodex --profile NAME login` does the same). Pass
+`--browser` if you prefer browser sign-in on a desktop. Each login
 is stored in its own Codex home, `~/.codex/profiles/<name>`, and reused, so you do not log
 in again. The first account you add becomes the active one.
 
