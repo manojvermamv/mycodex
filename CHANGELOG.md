@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.11 — 2026-12-26
+
+- **Early-Reset Quota Pause Recheck (`proxy.py`)**:
+  - Added `RotationProxy.recheck_paused_quota(tried)` so that when every unblocked account fails a non-`/models` request and at least one returned `quota`, the proxy re-checks live usage (throttled per account by `QUOTA_RECHECK_DELAY`) for any untried account holding a future `quota:` pause.
+  - If an account reset early or had a credit redeemed externally (`eligible` and `usage_allowed is True`), the stale pause is cleared (`quota-pause-cleared reason=early-reset`) and the request immediately retries on that account instead of returning a premature `429`. Still-limited accounts update their reset timestamp; `auth:`/`profile:` pauses and unconfirmed checks are left untouched.
+- **Tests & Docs**:
+  - Added `EarlyResetRecheckTest` in [tests/test_validation_and_help.py](tests/test_validation_and_help.py); **237 isolated tests pass**.
+  - Updated `README.md`, `docs/architecture.md`, `docs/projects-and-threads.md`, and regenerated `docs/cli-guide.md`.
+
 ## v0.4.10 — 2026-12-24
 
 - **Clearer Auth & Login Recovery UX (`state.py`, `accounts.py`, `cli.py`, `helptext.py`)**:

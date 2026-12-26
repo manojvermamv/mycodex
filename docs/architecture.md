@@ -201,7 +201,13 @@ and the request goes to the next account. The buffer is also limited to approxim
 can occur on bookkeeping timeout/size limits before visible answer text; after commit
 the proxy does not move the request to another account.
 
-When every account fails, Codex receives the backend's own error; for usage limits, the
+When every unblocked account fails a non-`/models` request and at least one returned
+`quota`, `RotationProxy.recheck_paused_quota()` re-checks live usage (throttled per account
+by `QUOTA_RECHECK_DELAY`) for any untried account holding a future `quota:` pause. If one
+reset early or had a credit redeemed externally (`eligible` and `usage_allowed is True`),
+its stale pause is cleared and the request retries on it immediately; `auth:`/`profile:`
+pauses and unconfirmed checks remain untouched. When every account still fails, Codex
+receives the backend's own error; for usage limits, the
 one with the earliest `resets_at`, so Codex's message names the earliest time a turn can
 succeed. Tokens with a known issuer are stripped when retrying a different account.
 Issuer tracking is in-process and bounded; unknown tokens cannot be attributed with that
@@ -458,7 +464,7 @@ end-to-end proxy run against a local fake backend: a usage limit moves the reque
 next account, a failure inside the stream before output does too, a 401 refreshes once,
 exhausted accounts return the earliest reset, active turn-state bindings retain affinity,
 completed tokens keep issuer filtering, and WebSocket upgrades get 426.
-The suite contains 235 isolated tests across 7 files (`test_core.py`, `test_improvements.py`,
+The suite contains 237 isolated tests across 7 files (`test_core.py`, `test_improvements.py`,
 `test_codex_0169_audit.py`, `test_auto_resume.py`, `test_remote_enhancements.py`,
 `test_validation_and_help.py`, and `test_codex_0177_and_astra.py`). New regressions cover reset-due priority restoration, active
 response affinity and overlapping ownership, completed-header recovery, no-order quota

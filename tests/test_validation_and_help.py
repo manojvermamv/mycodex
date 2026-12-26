@@ -446,3 +446,86 @@ class LoginAndAuthUxTest(unittest.TestCase):
                 self.assertEqual(remote_cmd.status(False), 0)
             self.assertIn(expect, out.getvalue())
             self.assertIn('mycodex profile reauth a', out.getvalue())
+
+
+class EarlyResetRecheckTest(unittest.TestCase):
+    def setUp(self):
+        self.box = Sandbox()
+
+    def tearDown(self):
+        self.box.close()
+
+    def _make_proxy(self, headroom=5.0):
+        write_auth(self.box.home('a'), 'acct-a', 'a@example.com')
+        write_auth(self.box.home('b'), 'acct-b', 'b@example.com')
+        config.save(config._merge(config.DEFAULTS, {
+            'active': 'a',
+            'rotation': {'enabled': True, 'order': ['a', 'b'], 'disabled': [], 'min_quota_headroom': headroom, 'auto_redeem': False},
+        }))
+        p = proxy.RotationProxy('a', 'remote', echo=False, upstream='https://chatgpt.com')
+        p.log = mock.Mock()
+        return p
+
+    def test_recheck_clears_early_reset_pause_and_throttles_limited(self):
+        p = self._make_proxy()
+        future = int(time.time()) + 86400
+        state.block('b', future, 'quota: The usage limit has been reached')
+        ready = quota.Quota('b', True, 'ready', usage_allowed=True,
+                            windows=[quota.Window('5h', 18000, 8, int(time.time()) + 3600)])
+
+        with mock.patch.object(quota, 'fetch', return_value=ready) as fetch:
+            got = p.recheck_paused_quota({'a'})
+        fetch.assert_called_once()
+        self.assertEqual([m.name for m in got], ['b'])
+        self.assertNotIn('b', state.blocks(max_age=0))
+        p.log.write.assert_called_once_with('quota-pause-cleared', profile='b', reason='early-reset')
+
+        # Still-limited account updates reset time and is throttled for QUOTA_RECHECK_DELAY
+        p.quota_checks.clear()
+        later = int(time.time()) + 7200
+        state.block('b', future, 'quota: The usage limit has been reached')
+        limited = quota.Quota('b', True, 'limited', usage_allowed=False,
+                              windows=[quota.Window('5h', 18000, 100, later)])
+        with mock.patch.object(quota, 'fetch', return_value=limited) as fetch:
+            self.assertEqual(p.recheck_paused_quota({'a'}), [])
+            self.assertEqual(p.recheck_paused_quota({'a'}), [])
+        fetch.assert_called_once()
+        self.assertEqual(state.blocks(max_age=0)['b'][0], later)
+
+        # Auth/profile pauses and already-tried accounts are never rechecked here
+        p.quota_checks.clear()
+        state.block('b', future, 'auth: revoked')
+        with mock.patch.object(quota, 'fetch') as fetch:
+            self.assertEqual(p.recheck_paused_quota({'a'}), [])
+            self.assertEqual(p.recheck_paused_quota({'a', 'b'}), [])
+        fetch.assert_not_called()
+
+    def test_handler_retries_early_reset_account_after_quota_failure(self):
+        p = self._make_proxy(headroom=0)
+        future = int(time.time()) + 86400
+        state.block('b', future, 'quota: The usage limit has been reached')
+        ready = quota.Quota('b', True, 'ready', usage_allowed=True,
+                            windows=[quota.Window('5h', 18000, 8, int(time.time()) + 3600)])
+        q_fail = proxy.Failure(proxy.Verdict('quota', 'limit reached', int(time.time()) + 1800),
+                               429, 'Too Many Requests', [], b'{"error":{"message":"limit"}}', 'a')
+        attempted = []
+
+        def fake_attempt(profile, body, turn_state, session):
+            attempted.append(profile.name)
+            return q_fail if profile.name == 'a' else None
+
+        handler = proxy.Handler.__new__(proxy.Handler)
+        handler.server = mock.Mock(proxy=p)
+        handler.headers = {}
+        handler.command = 'POST'
+        handler.path = '/backend-api/codex/responses'
+        handler._attempt = fake_attempt
+        handler._send_failure = mock.Mock()
+        handler._local = mock.Mock()
+
+        with mock.patch.object(quota, 'fetch', return_value=ready) as fetch:
+            handler._proxy(b'{}')
+        fetch.assert_called_once()
+        self.assertEqual(attempted, ['a', 'b'])
+        handler._send_failure.assert_not_called()
+        self.assertNotIn('b', state.blocks(max_age=0))

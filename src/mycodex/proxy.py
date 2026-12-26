@@ -579,26 +579,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                                    "(mycodex profile list / mycodex profile reauth)"}})
             return
         failures: list[Failure] = []
-        for profile in plan:
-            outcome = self._attempt(profile, body, turn_state, session)
-            if isinstance(outcome, Failure) and outcome.verdict.kind == "quota" \
-                    and proxy.pool()[1]["rotation"].get("auto_redeem", False):
-                recovered = proxy.redeem(profile)
-                if recovered:
-                    outcome = self._attempt(profile, body, turn_state, session)
-            if outcome is None:
-                proxy.log.write("request", profile=profile.name, path=self.path.split("?")[0],
-                                session=_short(session), ms=int((time.monotonic() - started) * 1000),
-                                tries=len(failures) + 1)
+        tried: set[str] = set()
+        pending = list(plan)
+        rechecked = False
+        while True:
+            for profile in pending:
+                tried.add(profile.name)
+                outcome = self._attempt(profile, body, turn_state, session)
+                if isinstance(outcome, Failure) and outcome.verdict.kind == "quota" \
+                        and proxy.pool()[1]["rotation"].get("auto_redeem", False):
+                    recovered = proxy.redeem(profile)
+                    if recovered:
+                        outcome = self._attempt(profile, body, turn_state, session)
+                if outcome is None:
+                    proxy.log.write("request", profile=profile.name, path=self.path.split("?")[0],
+                                    session=_short(session), ms=int((time.monotonic() - started) * 1000),
+                                    tries=len(failures) + 1)
+                    return
+                if isinstance(outcome, Failure):
+                    failures.append(outcome)
+                    continue
+                # transport failure talking to the backend: not the account's fault, let Codex retry
+                proxy.log.write("upstream-error", profile=profile.name, error=type(outcome).__name__)
+                self._local(502, {"error": {"type": "mycodex_upstream_error",
+                                            "message": f"mycodex proxy could not reach the backend: {outcome}"}})
                 return
-            if isinstance(outcome, Failure):
-                failures.append(outcome)
-                continue
-            # transport failure talking to the backend: not the account's fault, let Codex retry
-            proxy.log.write("upstream-error", profile=profile.name, error=type(outcome).__name__)
-            self._local(502, {"error": {"type": "mycodex_upstream_error",
-                                        "message": f"mycodex proxy could not reach the backend: {outcome}"}})
-            return
+            if not is_models_path and not rechecked and any(f.verdict.kind == "quota" for f in failures):
+                rechecked = True
+                pending = proxy.recheck_paused_quota(tried)
+                if pending:
+                    continue
+            break
         self._send_failure(failures)
 
     def _attempt(self, profile: Profile, body: bytes | None, turn_state: str | None,
@@ -1086,6 +1097,37 @@ class RotationProxy:
             state.set_quota_pause(name, retry_until if retry_until and retry_until > now else now + QUOTA_RECHECK_DELAY,
                                   reason)
         return unconfirmed, cleared
+
+    def recheck_paused_quota(self, tried: set[str]) -> list[Profile]:
+        """Re-check future quota-paused accounts not yet tried (handles early resets)."""
+        members, cfg = self.pool()
+        member_by_name = {p.name: p for p in members}
+        order = [n for n in cfg["rotation"]["order"] if n in member_by_name]
+        now = time.time()
+        pauses = state.quota_pauses(max_age=0)
+        candidates = sorted(
+            (name for name, (until, _) in pauses.items()
+             if until > now and name not in tried and name in member_by_name),
+            key=lambda n: (order.index(n) if n in order else len(order), n),
+        )
+        recovered: list[Profile] = []
+        for name in candidates:
+            profile = member_by_name[name]
+            with self.lock:
+                last_check = self.quota_checks.get(name, -float("inf"))
+                if time.monotonic() - last_check < QUOTA_RECHECK_DELAY:
+                    continue
+                self.quota_checks[name] = time.monotonic()
+            checked = quota.fetch(profile, timeout=3)
+            if checked.eligible and checked.usage_allowed is True:
+                state.clear_quota_pause(name)
+                self.log.write("quota-pause-cleared", profile=name, reason="early-reset")
+                recovered.append(profile)
+            elif checked.status == "limited":
+                retry_until = checked.usable_again_at
+                if retry_until and retry_until > now:
+                    state.set_quota_pause(name, retry_until, pauses[name][1])
+        return recovered
 
     def redeem(self, profile: Profile) -> bool:
         from . import redemption
