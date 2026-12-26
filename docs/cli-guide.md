@@ -1,7 +1,7 @@
 # Command and option guide
 
 Use this guide to choose a command and understand every mycodex option.
-This guide targets mycodex v0.4.11; see the [changelog](../CHANGELOG.md) and
+This guide targets mycodex v0.4.12; see the [changelog](../CHANGELOG.md) and
 [everyday commands](cheatsheet.md).
 
 Command names and flags stay compatible. A saved account is called a **profile**
@@ -276,7 +276,7 @@ mycodex rotation headroom [PERCENT]
 
 | Parameter | Meaning |
 |---|---|
-| `PERCENT` | 0 to 100; default 5. Omit to show the setting. 0 turns this feature off. |
+| `PERCENT` | 0 to 100; default 2. Omit to show the setting. 0 turns this feature off. |
 | `-h, --help` | Show instructions without needing required values. |
 
 ## rotation auto-redeem

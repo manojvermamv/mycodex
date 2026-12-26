@@ -144,14 +144,14 @@ mycodex rotation order work personal    # which account is tried next
 mycodex rotation disable personal       # never switch to it
 mycodex rotation disable                # turn rotation off for every launch
 mycodex rotation log -f                 # watch switches as they happen
-mycodex rotation headroom 5             # default fresh-request 5h threshold
+mycodex rotation headroom 2             # default fresh-request 5h threshold
 mycodex rotation auto-redeem off        # credits preserved by default
 mycodex quota redeem work               # explicitly consume an earned reset, if needed
 ```
 
 Fresh model requests without an active turn binding follow configured account order,
 or remaining quota with session/current affinity breaking ties when no order is set.
-They can prefer a healthier account when the first candidate's 5h headroom is below 5%.
+They can prefer a healthier account when the first candidate's 5h headroom is below 2%.
 Completed token headers use the same fresh-request checks. Recent usage snapshots are required.
 Eligible failures before response commitment retry another account in the same thread;
 failures after commitment are returned to Codex. Clearing a pause does not reset quota.

@@ -210,7 +210,7 @@ class HeadroomTest(unittest.TestCase):
         state.save_quota(name, quota.to_dict(q))
 
     def test_fresh_turn_moves_off_low_account_but_sticky_turn_stays(self):
-        self.remember('a', 2); self.remember('b', 100)
+        self.remember('a', 1); self.remember('b', 100)
         self.assertEqual([p.name for p in self.proxy.plan(None, 's')], ['b', 'a'])
         self.proxy.turns['sticky'] = ('a', time.time())
         self.assertEqual([p.name for p in self.proxy.plan('sticky', 's')], ['a', 'b'])
@@ -229,28 +229,28 @@ class HeadroomTest(unittest.TestCase):
         redeem.assert_not_called()
 
     def test_non_model_requests_do_not_trigger_proactive_routing(self):
-        self.remember('a', 2); self.remember('b', 100)
+        self.remember('a', 1); self.remember('b', 100)
         self.assertEqual(self.proxy.plan(None, None, fresh_turn=False)[0].name, 'a')
 
     def test_no_healthy_alternative_keeps_the_current_account(self):
-        self.remember('a', 2); self.remember('b', 3)
+        self.remember('a', 1); self.remember('b', 1)
         self.assertEqual(self.proxy.plan(None, None)[0].name, 'a')
 
     def test_threshold_disabled_and_exact_boundary_do_not_switch(self):
-        self.remember('a', 5); self.remember('b', 100)
+        self.remember('a', 2); self.remember('b', 100)
         self.assertEqual(self.proxy.plan(None, None)[0].name, 'a')
         self.cfg['rotation']['min_quota_headroom'] = 0
-        self.remember('a', 2)
+        self.remember('a', 1)
         self.assertEqual(self.proxy.plan(None, None)[0].name, 'a')
 
     def test_stale_snapshot_is_refreshed_before_routing(self):
-        self.remember('a', 2, age=1000); self.remember('b', 100)
+        self.remember('a', 1, age=1000); self.remember('b', 100)
         with mock.patch.object(quota, 'fetch_all', side_effect=lambda ps, **kw: self.remember('a', 80)) as fetch:
             self.assertEqual(self.proxy.plan(None, None)[0].name, 'a')
         self.assertEqual([p.name for p in fetch.call_args.args[0]], ['a'])
 
     def test_no_5h_window_is_not_misclassified_as_low_5h(self):
-        self.remember('a', 2, seconds=604800); self.remember('b', 100)
+        self.remember('a', 1, seconds=604800); self.remember('b', 100)
         self.assertEqual(self.proxy.plan(None, None)[0].name, 'a')
 
     def test_fresh_unbound_request_ranks_remaining_quota_before_session_and_current(self):

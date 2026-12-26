@@ -40,7 +40,7 @@ account history to clear a cache; it also stores reset retry keys.
 ```bash
 mycodex rotation status
 mycodex rotation order work backup
-mycodex rotation headroom 5          # fresh-request 5-hour threshold
+mycodex rotation headroom 2          # fresh-request 5-hour threshold
 mycodex rotation reset work          # clear a pause; adds no usage
 mycodex rotation auto-redeem off     # preserve earned credits for manual spending
 mycodex rotation log -n 20

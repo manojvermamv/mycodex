@@ -141,7 +141,7 @@ Candidates are not all proven ready: unknown quotas remain candidates for reacti
 fallback, and limited snapshots are ranked lower rather than universally excluded.
 
 For fresh model requests without an active binding, an account below the configured
-5-hour headroom threshold (default 5%) moves behind healthy alternatives. A completed
+5-hour headroom threshold (default 2%) moves behind healthy alternatives. A completed
 turn-state header does not suppress this policy or reset-due live checks. Stale quota
 snapshots older than 60 seconds are refreshed at this boundary, using a 3-second usage
 HTTP timeout. Token-lock/refresh waits and batched accounts can take longer. A snapshot
@@ -265,7 +265,7 @@ The settings schema version is 2. Its defaults include:
 | `active` | `null` | selected terminal profile; first/only profile resolution can supply one |
 | `rotation.enabled` | `true` | proxy use for later terminal launches |
 | `rotation.order`, `rotation.disabled` | `[]` | fallback preference/exclusion; proxy owner remains a candidate |
-| `rotation.min_quota_headroom` | `5.0` | fresh model-request 5h threshold; 0 disables proactive routing |
+| `rotation.min_quota_headroom` | `2.0` | fresh model-request 5h threshold; 0 disables proactive routing |
 | `rotation.auto_redeem` | `false` | opt-in: weekly quota 0%, at least one credit, in account order |
 | `remote.mode` | `rotating` | separate service mode; global terminal rotation switch does not pin it |
 | `remote.models_source` | `null` | saved Plus model-cache source; optional refresh before managed server startup |

@@ -156,7 +156,7 @@ live event. It did reproduce the immediate-child-exit gap in periodic relay fail
 
 - Added thread linking with metadata update plus resume, project list/add/guarded cleanup,
   account-specific earned-reset consumption, and UUID/profile shortcuts.
-- Added 5% fresh-request headroom routing, opt-in automatic redemption, and a new-start
+- Added fresh-request headroom routing (initially 5%, lowered to 2% in v0.4.12), opt-in automatic redemption, and a new-start
   failover default while preserving saved restart settings.
 - Verified and repaired four legacy rollout paths with a private SQLite backup, then
   confirmed the existing thread was loaded/idle in its project through read-only RPCs.

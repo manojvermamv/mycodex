@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.12 — 2026-12-26
+
+- **Default Headroom Threshold (`config.py`, `helptext.py`)**:
+  - Lowered default `rotation.min_quota_headroom` from `5.0` to `2.0` (2%) so accounts are used closer to their 5-hour limit before fresh turns proactively rotate to a backup account.
+  - Updated `README.md`, `QUICKSTART.md`, `docs/cheatsheet.md`, `docs/architecture.md`, and regenerated `docs/cli-guide.md`.
+
 ## v0.4.11 — 2026-12-26
 
 - **Early-Reset Quota Pause Recheck (`proxy.py`)**:

@@ -27,7 +27,7 @@ DEFAULTS: dict[str, Any] = {
         "enabled": True,          # global switch: off => launches run one account, no proxy
         "order": [],              # preferred order when the proxy has to pick an account
         "disabled": [],           # profiles the proxy never switches to
-        "min_quota_headroom": 5.0, # percent remaining on 5h window; 0 disables proactive routing
+        "min_quota_headroom": 2.0, # percent remaining on 5h window; 0 disables proactive routing
         "auto_redeem": False,     # opt-in: spend only for exhausted weekly quota, in account order
     },
     "remote": {

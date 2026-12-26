@@ -202,7 +202,7 @@ mycodex quota --watch                      # same, refreshed every 60 s (Ctrl-C 
 mycodex rotation status                    # order, disabled and paused accounts, who is ready
 mycodex rotation log -f                    # watch switches and pauses live (Ctrl-C to quit)
 mycodex rotation reset                     # clear pauses once a limit has really reset
-mycodex rotation headroom 5                # fresh-request threshold on the 5h window
+mycodex rotation headroom 2                # fresh-request threshold on the 5h window
 mycodex quota redeem personal              # explicitly spend an earned reset for this account
 mycodex rotation auto-redeem off           # preserve earned reset credits (default)
 mycodex rotation order work personal       # which account is tried first
@@ -366,7 +366,7 @@ mycodex rotation enable NAME
 mycodex rotation order A B C          # preferred order when an account has to be picked
 mycodex rotation order --clear        # most quota left goes first
 mycodex rotation reset [NAME…]        # clear pauses set after usage or rate limits
-mycodex rotation headroom [PERCENT]  # fresh-turn threshold (default 5%; 0 disables it)
+mycodex rotation headroom [PERCENT]  # fresh-turn threshold (default 2%; 0 disables it)
 mycodex rotation auto-redeem on|off   # earned-reset spending, off by default
 mycodex rotation log [-n N] [-f]      # switches, pauses and token refreshes
 ```
@@ -538,7 +538,7 @@ in [docs/projects-and-threads.md](docs/projects-and-threads.md).
 
 ## Rotation
 
-- **Fresh-turn headroom**: the default threshold is 5% on the 5-hour window. A fresh
+- **Fresh-turn headroom**: the default threshold is 2% on the 5-hour window. A fresh
   model request without an active turn binding prefers a healthy alternative when the
   first ranked account is below it. Completed token headers also use this fresh-request
   policy. Quota snapshots older than 60 seconds are refreshed
@@ -732,6 +732,6 @@ identity/pairing and project threads, and preserved independent Codex processes.
 
 The model catalogue routing decoupling, live backend fetching, plan-tier ranking, and
 **GPT-6.2 model family** support in **v0.4.3** were deployed at **2026-11-17 19:31:05 UTC**;
-**v0.4.11** (automatic early-reset recheck for future `quota:`-paused accounts before returning `429`, **237** isolated tests) builds on **v0.4.10** (graceful auth-invalid recovery: clearing stale `auth invalid` cache on unblock/reauth, live post-login usage check, `profile add <existing>` / `--profile NAME login` reauth routing, `--browser` hint on device-code failure, proxy JSON `auth_failed` backup hints, `remote status` reauth visibility), **v0.4.9** (Codex CLI `0.177.4` alignment, **GPT-6.3-Astra** remote-to-mobile relay listing & `Verdict("model")` failover, upgrade skew detection, test `Sandbox` isolation), **v0.4.8** (auto-refresh on project create/seed, `remote doctor`, sandbox/approval/trust flags), and the verified **v0.4.6** / **v0.4.7** `codex 0.169.0` work documented in [CHANGELOG.md](CHANGELOG.md)
+**v0.4.12** (default fresh-request 5h headroom lowered to **2%**) builds on **v0.4.11** (automatic early-reset recheck for future `quota:`-paused accounts before returning `429`, **237** isolated tests), **v0.4.10** (graceful auth-invalid recovery: clearing stale `auth invalid` cache on unblock/reauth, live post-login usage check, `profile add <existing>` / `--profile NAME login` reauth routing, `--browser` hint on device-code failure, proxy JSON `auth_failed` backup hints, `remote status` reauth visibility), **v0.4.9** (Codex CLI `0.177.4` alignment, **GPT-6.3-Astra** remote-to-mobile relay listing & `Verdict("model")` failover, upgrade skew detection, test `Sandbox` isolation), **v0.4.8** (auto-refresh on project create/seed, `remote doctor`, sandbox/approval/trust flags), and the verified **v0.4.6** / **v0.4.7** `codex 0.169.0` work documented in [CHANGELOG.md](CHANGELOG.md)
 and [docs/mycodex-audit-report.md](docs/mycodex-audit-report.md). Personal host notes, runtime state,
 credentials, and temporary recovery scripts are excluded from the public repository and archives.
